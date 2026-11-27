@@ -17,6 +17,7 @@ It centralizes reusable GitHub Actions workflows and composite actions consumed 
    5. [Deploy (Forge)](#deploy-forge)
    6. [Frontend Lib CI](#frontend-lib-ci)
    7. [CODEOWNERS Validation](#codeowners-validation)
+   8. [Synthetics](#synthetics)
 4. [Composite Actions](#composite-actions)
    1. [Setup PHP And Dependencies](#setup-php-and-dependencies)
 5. [Usage](#usage)
@@ -80,6 +81,7 @@ requires editing the ruleset, which leaves an audit trail.
     ├── laravel-pint.yml            # PHP code formatting with Laravel Pint
     ├── model-coverage.yml          # Model factory coverage reporting
     ├── phpunit.yml                 # PHPUnit tests & coverage
+    ├── synthetics.yml              # A repository's Datadog Synthetics tests
     ├── datadog-coverage.yml        # Datadog Code Coverage upload
     ├── release.yml                 # This repository's own releases (not reusable)
     └── self-ci.yml                 # This repository's own CI (not reusable)
@@ -264,6 +266,51 @@ owner any more, and nobody notices.
 Note that CODEOWNERS is read from the pull request's **base** branch, so the
 file must exist on every protected base branch, not only the default one.
 
+### Synthetics
+
+> `.github/workflows/synthetics.yml`
+
+Runs the Datadog Synthetics tests of the calling repository's services, meant
+for the promotion pull request (`dev` -> `main`) of the web frontends: their
+staging (the Vercel `dev` domains) already runs `dev`,
+so its tests check what the promotion would ship. The APIs do not use it:
+`clever.yml` runs their checks after each Clever Cloud deployment.
+
+| Input          | Type     | Default   | Description                                                    |
+| -------------- | -------- | --------- | -------------------------------------------------------------- |
+| `services`     | `string` | —         | Space-separated Datadog service names (`service:` tag of tests) |
+| `environment`  | `string` | `staging` | `env:` tag of the tests                                        |
+| `wait-minutes` | `number` | `30`      | How long to wait for the commit's other checks                 |
+
+- Only the tests tagged `service:<service>` and `env:<environment>` run, so a
+  repository never triggers the tests of a product it does not touch.
+- Waits for the other checks of the pull request head (staging deployment,
+  Vercel build) before running, so the tests see the deployed commit.
+- Red when a test fails. Tests triggered from CI send no alert and leave the
+  monitors' state unchanged.
+- Fails when `DD_API_KEY` or `DD_CI_SYNTHETICS_APP_KEY` is not available to
+  the repository.
+- The caller grants `checks: read` and `statuses: read`.
+
+```yaml
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  checks: read
+  statuses: read
+
+jobs:
+  synthetics:
+    if: github.head_ref == 'dev'
+    uses: Supplement-Bacon/.github/.github/workflows/synthetics.yml@v4
+    secrets: inherit
+    with:
+      services: plethore-webapp-frontend
+```
+
 ## Composite Actions
 
 ### Setup PHP And Dependencies
@@ -353,7 +400,8 @@ The following secrets must be configured at organization level or in the calling
 | ----------------------------------------- | --------------------- | --------------------------------------- |
 | `BACKEND_CI_DEPENDENCIES_APP_ID`          | Laravel Pint, PHPUnit | GitHub App ID used for token generation |
 | `BACKEND_CI_DEPENDENCIES_APP_PRIVATE_KEY` | Laravel Pint, PHPUnit | GitHub App private key                  |
-| `DD_API_KEY`                              | Datadog Code Coverage, PHPUnit | Datadog API key (EU site)      |
+| `DD_API_KEY`                              | Datadog Code Coverage, PHPUnit, Synthetics | Datadog API key (EU site) |
+| `DD_CI_SYNTHETICS_APP_KEY`                | Synthetics            | Datadog application key, `synthetics_read` and `synthetics_write` only |
 | `FORGE_API_TOKEN`                         | Deploy (Forge)        | Laravel Forge API token                 |
 | `FORGE_ORGANIZATION`                      | Deploy (Forge)        | Forge organization slug (CLI v2)        |
 | `SERVER_ID`                               | Deploy (Forge)        | Forge server ID for CLI context switch  |

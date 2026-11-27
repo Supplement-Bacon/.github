@@ -1,0 +1,127 @@
+# Run the Datadog Synthetics tests of one repository's services against an
+# environment, typically on the promotion pull request (dev -> main): staging
+# already runs the code of dev, so its tests are what the promotion would ship.
+#
+# Only the tests tagged service:<one of the inputs> and env:<environment> run
+# (plethore-infra, envs/paris-society/datadog): a repository never triggers the
+# tests of a product it does not touch.
+#
+# Before running, the job waits until every other check of the tested commit
+# has ended (the staging deployment of dev, a Vercel build, the pull request's
+# own CI): the tests then see the deployed commit, not the previous one. A
+# check still running after wait-minutes is reported and the tests run anyway.
+#
+# Tests triggered from CI never change a monitor's state and send no alert:
+# the result is this job, red when a test fails.
+#
+# Secrets: DD_API_KEY and DD_CI_SYNTHETICS_APP_KEY (application key limited to
+# synthetics_read and synthetics_write). The job fails when the repository
+# cannot read them: a green check that ran nothing would read as a pass.
+name: Synthetics
+
+on:
+  workflow_call:
+    inputs:
+      services:
+        description: "Space-separated Datadog service names whose tests run (the service: tag of the tests)"
+        required: true
+        type: string
+      environment:
+        description: "Value of the env: tag of the tests"
+        required: false
+        default: staging
+        type: string
+      wait-minutes:
+        description: "How long to wait for the commit's other checks before running the tests"
+        required: false
+        default: 30
+        type: number
+    secrets:
+      DD_API_KEY:
+        required: false
+      DD_CI_SYNTHETICS_APP_KEY:
+        required: false
+
+permissions:
+  checks: read
+  statuses: read
+
+jobs:
+  synthetics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # A new push to the pull request replaces the run of the previous commit.
+    concurrency:
+      group: synthetics-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Check the Datadog keys
+        env:
+          HAS_KEYS: ${{ secrets.DD_API_KEY != '' && secrets.DD_CI_SYNTHETICS_APP_KEY != '' }}
+        run: |
+          if [ "$HAS_KEYS" != "true" ]; then
+            echo "::error::DD_API_KEY or DD_CI_SYNTHETICS_APP_KEY is not available to ${GITHUB_REPOSITORY}: add the repository to these organization secrets."
+            exit 1
+          fi
+
+      - name: Wait for the commit's other checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          WAIT_MINUTES: ${{ inputs.wait-minutes }}
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + WAIT_MINUTES * 60))
+          while :; do
+            # Every check run of the commit but this workflow run's own jobs,
+            # and every commit status (Vercel reports through them).
+            pending=$(
+              gh api --paginate "repos/${GITHUB_REPOSITORY}/commits/${SHA}/check-runs?per_page=100" \
+                --jq ".check_runs[] | select(.status != \"completed\")
+                      | select((.details_url // \"\") | contains(\"/actions/runs/${GITHUB_RUN_ID}/\") | not) | .name"
+              gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/status" \
+                --jq '.statuses[] | select(.state == "pending") | .context'
+            )
+            if [ -z "$pending" ]; then
+              echo "No other check running on ${SHA}."
+              break
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::warning::Still running after ${WAIT_MINUTES} min, the tests may see the previous deployment: $(echo "$pending" | paste -sd, -)"
+              break
+            fi
+            echo "Waiting for: $(echo "$pending" | paste -sd, -)"
+            sleep 30
+          done
+
+          failed=$(
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/commits/${SHA}/check-runs?per_page=100" \
+              --jq '.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name'
+          )
+          if [ -n "$failed" ]; then
+            echo "::warning::Failed checks on ${SHA}, a failed deployment leaves the previous version in place: $(echo "$failed" | paste -sd, -)"
+          fi
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Run the Synthetics tests
+        env:
+          DATADOG_API_KEY: ${{ secrets.DD_API_KEY }}
+          DATADOG_APP_KEY: ${{ secrets.DD_CI_SYNTHETICS_APP_KEY }}
+          DATADOG_SITE: datadoghq.eu
+          SERVICES: ${{ inputs.services }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -uo pipefail
+          status=0
+          # One run per service: the search has no OR. A service without any
+          # test is not an error (datadog-ci exits 0 on "no test to run").
+          for service in $SERVICES; do
+            echo "::group::service:${service} env:${ENVIRONMENT}"
+            npx --yes @datadog/datadog-ci@5.28.0 synthetics run-tests \
+              --search "tag:service:${service} env:${ENVIRONMENT}" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
