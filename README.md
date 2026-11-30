@@ -284,6 +284,10 @@ so its tests check what the promotion would ship. The APIs do not use it:
 
 - Only the tests tagged `service:<service>` and `env:<environment>` run, so a
   repository never triggers the tests of a product it does not touch.
+- The tests run one after the other: `datadog-ci` would start them all at
+  once, and three browser journeys together saturated the single small
+  staging instance of the membership API (504s, then a restart by Clever
+  Cloud).
 - Waits for the other checks of the pull request head (staging deployment,
   Vercel build) before running, so the tests see the deployed commit.
 - Red when a test fails. Tests triggered from CI send no alert and leave the
