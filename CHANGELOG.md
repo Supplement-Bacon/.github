@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.7.0](https://github.com/Supplement-Bacon/.github/compare/v4.6.0...v4.7.0) (2026-11-30)
+
+
+### Features
+
+* **synthetics:** add a workflow running a repository's Synthetics tests ([7745275](https://github.com/Supplement-Bacon/.github/commit/7745275ab4b28b7340d9c18f0c2c0ab8af9f26b9))
+* **synthetics:** reusable workflow running a repository's Synthetics tests ([f58760f](https://github.com/Supplement-Bacon/.github/commit/f58760fae98237453afa370e6f9a5f1fc5dad8e5))
+
 ## [4.6.0](https://github.com/Supplement-Bacon/.github/compare/v4.5.0...v4.6.0) (2026-11-26)
 
 
