@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.7.1](https://github.com/Supplement-Bacon/.github/compare/v4.7.0...v4.7.1) (2026-11-30)
+
+
+### Bug fixes
+
+* **synthetics:** run a repository's tests one after the other ([e9f895f](https://github.com/Supplement-Bacon/.github/commit/e9f895febbcfc6b825a9972d696a7681fe1887be))
+* **synthetics:** run a repository's tests one after the other ([35a3172](https://github.com/Supplement-Bacon/.github/commit/35a317258089bf351a184b8bc4983318bb69d82a))
+
 ## [4.7.0](https://github.com/Supplement-Bacon/.github/compare/v4.6.0...v4.7.0) (2026-11-30)
 
 
