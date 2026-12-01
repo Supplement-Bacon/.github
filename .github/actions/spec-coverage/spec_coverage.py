@@ -16,7 +16,8 @@ The repository lists the identifiers it owns in a JSON file at its root
 - pending: identifiers this repository will own once their feature is built.
   They are reported, never fail the check.
 - paths: test directories searched, relative to the repository root
-  (default ["tests"]).
+  (default ["tests"]). Symbolic links are never followed, and nothing
+  outside the repository is read.
 
 Identifiers: RG-xx.yy (business rule), CA-xx.yy (acceptance criterion),
 CN-xx (nominal case of feature xx), CP-xx.n (particular case n of feature
@@ -145,12 +146,19 @@ def find_ids(text: str) -> set[str]:
 def cited_ids(root: Path, paths: list[str]) -> dict[str, list[str]]:
     """Map each identifier cited under the given directories to its files."""
     citations: dict[str, set[str]] = {}
+    real_root = root.resolve()
     for rel in paths:
         base = root / rel
         if not base.exists():
             raise ConfigError(f"test directory {rel} does not exist")
+        if not _inside(base, real_root):
+            raise ConfigError(f'"paths" must stay inside the repository: {rel}')
         files = [base] if base.is_file() else _walk(base)
         for file in files:
+            # A symbolic link could make the check read, and echo in its
+            # report, a file outside the repository: never followed.
+            if file.is_symlink() or not _inside(file, real_root):
+                continue
             try:
                 if file.stat().st_size > MAX_FILE_BYTES:
                     continue
@@ -161,6 +169,10 @@ def cited_ids(root: Path, paths: list[str]) -> dict[str, list[str]]:
             for match in find_ids(text):
                 citations.setdefault(match, set()).add(name)
     return {k: sorted(v) for k, v in citations.items()}
+
+
+def _inside(path: Path, real_root: Path) -> bool:
+    return path.resolve().is_relative_to(real_root)
 
 
 def _walk(base: Path):

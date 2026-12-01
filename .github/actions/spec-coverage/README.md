@@ -26,7 +26,7 @@ At the root of the calling repository:
 
 | Key        | Default     | Meaning |
 | ---------- | ----------- | ------- |
-| `paths`    | `["tests"]` | Test directories searched (`vendor`, `node_modules` skipped) |
+| `paths`    | `["tests"]` | Test directories searched (`vendor`, `node_modules` and symbolic links skipped, nothing outside the repository read) |
 | `owned`    | `[]`        | Identifiers this repository covers: one missing from every test fails the check |
 | `pending`  | `[]`        | Identifiers this repository will cover once their feature is built: reported, never failing |
 

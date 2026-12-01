@@ -36,6 +36,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
+        with:
+          # The check only reads files: no token left in .git/config.
+          persist-credentials: false
 
       - uses: Supplement-Bacon/.github/.github/actions/spec-coverage@v4
         with:

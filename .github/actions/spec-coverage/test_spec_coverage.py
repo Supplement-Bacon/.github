@@ -157,6 +157,37 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(repo.run()[0], 1)
 
 
+    def test_symbolic_links_are_not_followed(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        secret = Path(outside.name) / "secret.php"
+        secret.write_text("RG-02.03", encoding="utf-8")
+        (Path(outside.name) / "dir").mkdir()
+        (Path(outside.name) / "dir" / "a.php").write_text("RG-02.04", encoding="utf-8")
+        repo = self.repo(
+            {"owned": ["RG-02.03", "RG-02.04", "RG-02.05"]},
+            {"tests/a.php": "RG-02.05", "real/b.php": "RG-02.03"},
+        )
+        (repo.root / "tests" / "link.php").symlink_to(secret)
+        (repo.root / "tests" / "dir").symlink_to(Path(outside.name) / "dir")
+        # inside the repository, but still a link: not read either
+        (repo.root / "tests" / "inner.php").symlink_to(repo.root / "real" / "b.php")
+        code, out, _ = repo.run()
+        self.assertEqual(code, 1)
+        self.assertIn("ok       RG-02.05", out)
+        self.assertIn("::error::RG-02.03 is owned", out)
+        self.assertIn("::error::RG-02.04 is owned", out)
+
+    def test_a_test_directory_linking_outside_is_refused(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        repo = self.repo({"paths": ["tests"]})
+        (repo.root / "tests").symlink_to(outside.name)
+        code, out, _ = repo.run()
+        self.assertEqual(code, 2)
+        self.assertIn("must stay inside the repository: tests", out)
+
+
 class MatchingTest(unittest.TestCase):
     def test_identifiers_match_as_a_whole(self):
         self.assertEqual(sc.find_ids("RG-01.15"), {"RG-01.15"})
