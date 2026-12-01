@@ -1,0 +1,5 @@
+{
+  "$comment": "Self CI: runs the action on this repository. Every owned identifier is cited by test_spec_coverage.py.",
+  "paths": [".github/actions/spec-coverage/test_spec_coverage.py"],
+  "owned": ["CA-01.15", "CN-02", "CP-01.3", "CX-05", "RG-01.16", "RG-06.03"]
+}
