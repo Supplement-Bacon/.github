@@ -1,5 +1,24 @@
 # Changelog
 
+## [4.8.0](https://github.com/Supplement-Bacon/.github/compare/v4.7.1...v4.8.0) (2026-12-01)
+
+
+### Features
+
+* **spec-coverage:** check that a repository's tests cite the spec identifiers it owns ([468e297](https://github.com/Supplement-Bacon/.github/commit/468e2973d1f52d87e3fe32d2313a5dc5a4b13662))
+* **spec-coverage:** vérifier que les tests citent les identifiants de spec ([c375477](https://github.com/Supplement-Bacon/.github/commit/c375477d24a472cd5257078d2cb913ecbe5437c5))
+
+
+### Bug fixes
+
+* **spec-coverage:** never follow symbolic links, and keep the checkout token out of .git ([43f91ae](https://github.com/Supplement-Bacon/.github/commit/43f91ae06ac3e87e7231fae1d8b77f0a88ac895e))
+
+
+### Documentation
+
+* **spec-coverage:** keep the documentation generic, without any project's identifiers ([1ef9b89](https://github.com/Supplement-Bacon/.github/commit/1ef9b89b7fd33781db67f8f1ce1969e99e171041))
+* **synthetics:** the APIs call the workflow on their promotion pull request too ([024c704](https://github.com/Supplement-Bacon/.github/commit/024c7047d83df1c77340e8ccd6a372c5855e5c9f))
+
 ## [4.7.1](https://github.com/Supplement-Bacon/.github/compare/v4.7.0...v4.7.1) (2026-11-30)
 
 
