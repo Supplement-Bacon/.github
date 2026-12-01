@@ -279,10 +279,13 @@ file must exist on every protected base branch, not only the default one.
 > `.github/workflows/synthetics.yml`
 
 Runs the Datadog Synthetics tests of the calling repository's services, meant
-for the promotion pull request (`dev` -> `main`) of the web frontends: their
-staging (the Vercel `dev` domains) already runs `dev`,
-so its tests check what the promotion would ship. The APIs do not use it:
-`clever.yml` runs their checks after each Clever Cloud deployment.
+for the promotion pull request (`dev` -> `main`) of the web frontends, the
+mobile apps and the APIs: their staging (the Vercel `dev` domains, the Clever
+Cloud staging applications) already runs `dev`, so its tests check what the
+promotion would ship. For an API, the push to `dev` deploys staging through
+`clever.yml`, whose run on the promotion head is one of the checks this
+workflow waits for; `clever.yml` itself only runs the `suite:cutover` checks
+after each deployment.
 
 | Input          | Type     | Default   | Description                                                    |
 | -------------- | -------- | --------- | -------------------------------------------------------------- |
