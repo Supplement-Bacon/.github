@@ -1,0 +1,28 @@
+name: "Spec coverage"
+description: "Fails when a spec identifier the repository owns (spec-coverage.json) is cited by no test"
+
+inputs:
+  config:
+    required: false
+    default: "spec-coverage.json"
+    description: "Path of the repository's spec-coverage.json, relative to its root"
+  fail-on-missing:
+    required: false
+    default: "true"
+    description: "\"false\" reports missing identifiers as warnings and keeps the step green"
+
+runs:
+  using: composite
+  steps:
+    - name: Check the spec identifiers cited by the tests
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+        FAIL_ON_MISSING: ${{ inputs.fail-on-missing }}
+      run: |
+        set -euo pipefail
+        args=(--root "$GITHUB_WORKSPACE" --config "$CONFIG" --summary "$GITHUB_STEP_SUMMARY")
+        if [ "$FAIL_ON_MISSING" = "false" ]; then
+          args+=(--no-fail)
+        fi
+        PYTHONDONTWRITEBYTECODE=1 python3 "$GITHUB_ACTION_PATH/spec_coverage.py" "${args[@]}"

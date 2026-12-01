@@ -44,6 +44,25 @@ jobs:
     # Referenced by local path so a pull request validates its own version.
     uses: ./.github/workflows/codeowners-validation.yml
 
+  spec-coverage:
+    name: spec-coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Unit tests of the script
+        working-directory: .github/actions/spec-coverage
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -m unittest -v
+
+      # The action from this pull request, on a configuration whose
+      # identifiers the unit tests cite.
+      - name: Run the action on this repository
+        uses: ./.github/actions/spec-coverage
+        with:
+          config: .github/actions/spec-coverage/self-check.json
+
   contracts:
     name: contracts
     runs-on: ubuntu-latest

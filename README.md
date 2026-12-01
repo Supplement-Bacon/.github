@@ -18,8 +18,10 @@ It centralizes reusable GitHub Actions workflows and composite actions consumed 
    6. [Frontend Lib CI](#frontend-lib-ci)
    7. [CODEOWNERS Validation](#codeowners-validation)
    8. [Synthetics](#synthetics)
+   9. [Spec Coverage](#spec-coverage)
 4. [Composite Actions](#composite-actions)
    1. [Setup PHP And Dependencies](#setup-php-and-dependencies)
+   2. [Spec Coverage (action)](#spec-coverage-action)
 5. [Usage](#usage)
 6. [Required Secrets](#required-secrets)
 7. [Contributing](#contributing)
@@ -72,8 +74,13 @@ requires editing the ruleset, which leaves an audit trail.
 .github/
 ├── CODEOWNERS                      # Ownership of the sensitive paths below
 ├── actions/
-│   └── setup-php-and-dependencies/ # Composite action — PHP, Composer & private Git auth
-│       └── action.yml
+│   ├── setup-php-and-dependencies/ # Composite action — PHP, Composer & private Git auth
+│   │   └── action.yml
+│   └── spec-coverage/              # Composite action — spec identifiers cited by the tests
+│       ├── action.yml
+│       ├── spec_coverage.py
+│       ├── test_spec_coverage.py
+│       └── README.md               # spec-coverage.json and citation rules
 └── workflows/
     ├── codeowners-validation.yml   # Validates the caller's CODEOWNERS file
     ├── forge.yml                   # Deploy via Laravel Forge
@@ -82,6 +89,7 @@ requires editing the ruleset, which leaves an audit trail.
     ├── model-coverage.yml          # Model factory coverage reporting
     ├── phpunit.yml                 # PHPUnit tests & coverage
     ├── synthetics.yml              # A repository's Datadog Synthetics tests
+    ├── spec-coverage.yml           # Spec identifiers cited by the caller's tests
     ├── datadog-coverage.yml        # Datadog Code Coverage upload
     ├── release.yml                 # This repository's own releases (not reusable)
     └── self-ci.yml                 # This repository's own CI (not reusable)
@@ -271,10 +279,13 @@ file must exist on every protected base branch, not only the default one.
 > `.github/workflows/synthetics.yml`
 
 Runs the Datadog Synthetics tests of the calling repository's services, meant
-for the promotion pull request (`dev` -> `main`) of the web frontends: their
-staging (the Vercel `dev` domains) already runs `dev`,
-so its tests check what the promotion would ship. The APIs do not use it:
-`clever.yml` runs their checks after each Clever Cloud deployment.
+for the promotion pull request (`dev` -> `main`) of the web frontends, the
+mobile apps and the APIs: their staging (the Vercel `dev` domains, the Clever
+Cloud staging applications) already runs `dev`, so its tests check what the
+promotion would ship. For an API, the push to `dev` deploys staging through
+`clever.yml`, whose run on the promotion head is one of the checks this
+workflow waits for; `clever.yml` itself only runs the `suite:cutover` checks
+after each deployment.
 
 | Input          | Type     | Default   | Description                                                    |
 | -------------- | -------- | --------- | -------------------------------------------------------------- |
@@ -315,6 +326,33 @@ jobs:
       services: plethore-webapp-frontend
 ```
 
+### Spec Coverage
+
+> `.github/workflows/spec-coverage.yml`
+
+Fails when a spec identifier the calling repository owns (`RG-01.16`,
+`CA-04.03`, `CN-02`, `CP-01.3`, `CX-05`) is cited by none of its tests. The
+repository lists the identifiers it owns, and those still pending, in
+`spec-coverage.json` at its root. Format and citation rules:
+[`.github/actions/spec-coverage/README.md`](.github/actions/spec-coverage/README.md).
+
+| Input             | Type      | Default              | Description                                              |
+| ----------------- | --------- | -------------------- | -------------------------------------------------------- |
+| `config`          | `string`  | `spec-coverage.json` | Path of the file, relative to the repository root        |
+| `fail-on-missing` | `boolean` | `true`               | `false`: a missing identifier is a warning, check green  |
+
+- Pending identifiers are reported, never failing.
+- A job calling a reusable workflow cannot set `continue-on-error`:
+  `fail-on-missing: false` is the non-blocking mode.
+
+```yaml
+jobs:
+  spec-coverage:
+    uses: Supplement-Bacon/.github/.github/workflows/spec-coverage.yml@v4
+    with:
+      fail-on-missing: false
+```
+
 ## Composite Actions
 
 ### Setup PHP And Dependencies
@@ -341,6 +379,14 @@ All-in-one action that sets up a complete PHP environment.
 3. Caches Composer dependencies.
 4. Configures Git authentication for additional private repositories under the current owner and, optionally, one extra owner.
 5. Installs Composer dependencies.
+
+### Spec Coverage (action)
+
+> `.github/actions/spec-coverage/action.yml`
+
+The check behind the Spec Coverage workflow, for a job that already has the
+repository checked out. Inputs `config` and `fail-on-missing` (strings, same
+meaning). Needs `python3` on the runner (present on `ubuntu-latest`).
 
 ## Usage
 
@@ -436,14 +482,15 @@ and `feat!:` or a `BREAKING CHANGE:` footer for a major.
 blocked for everyone. Changes under `.github/workflows/` and `.github/actions/`
 require a code owner approval — see `.github/CODEOWNERS`.
 
-**Three checks run on every pull request** (`self-ci.yml`), and all three are
-required to merge:
+**These checks run on every pull request** (`self-ci.yml`); `actionlint`,
+`codeowners` and `contracts` are required to merge:
 
 | Check | What it does |
 | --- | --- |
 | `actionlint` | Lints the workflows and the composite action, shellcheck included |
 | `codeowners` | Runs this repository's own CODEOWNERS validation against itself |
 | `contracts` | Guards invariants other repositories depend on |
+| `spec-coverage` | Unit tests of the spec coverage script, then the action run on this repository |
 
 The `contracts` check is the least obvious and the most important. The
 organization ruleset `plethore-shared-pipeline-checks` hard-codes the required

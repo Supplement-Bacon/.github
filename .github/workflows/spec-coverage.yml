@@ -1,0 +1,46 @@
+# Spec traceability: every spec identifier a repository owns must be cited by
+# at least one of its tests, in the test's name or its docblock (RG-01.16,
+# CA-04.03, CN-02, CP-01.3, CX-05).
+#
+# The repository lists the identifiers it owns in spec-coverage.json at its
+# root, plus the pending ones (feature not built yet, reported but never
+# failing). The script and its documentation live in
+# .github/actions/spec-coverage (README.md).
+#
+# fail-on-missing: false reports a missing identifier as a warning and keeps
+# the check green, for a repository whose tests are still being written. A job
+# calling a reusable workflow cannot set continue-on-error itself, hence the
+# input.
+name: Spec coverage
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: "Path of spec-coverage.json, relative to the repository root"
+        required: false
+        default: spec-coverage.json
+        type: string
+      fail-on-missing:
+        description: "Fail when an owned identifier is cited by no test (false: warnings only)"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  spec-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The check only reads files: no token left in .git/config.
+          persist-credentials: false
+
+      - uses: Supplement-Bacon/.github/.github/actions/spec-coverage@v4
+        with:
+          config: ${{ inputs.config }}
+          fail-on-missing: ${{ inputs.fail-on-missing }}
