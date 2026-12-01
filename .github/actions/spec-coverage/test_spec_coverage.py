@@ -12,30 +12,30 @@ import spec_coverage as sc
 PHP_TEST = """<?php
 
 /**
- * Offers paused by quiet hours (RG-01.16, CA-01.15).
+ * Order totals (RG-01.16, CA-01.15).
  *
  * @covers RG-01.19
  */
-class MembershipClockTest extends TestCase
+class OrderTotalTest extends TestCase
 {
-    public static function deadlines(): array
+    public static function cases(): array
     {
         return [
-            'RG-06.18 request due at 23:30 leaves at 08:00' => [],
+            'RG-06.18 a discount larger than the total' => [],
         ];
     }
 
-    public function test_rg_06_03_nominal_case(): void {}
+    public function test_rg_06_03_order_with_two_items(): void {}
 
-    #[TestDox('CN-02 quota reached on the 25th')]
-    public function test_quota(): void {}
+    #[TestDox('CN-02 an empty cart')]
+    public function test_empty_cart(): void {}
 }
 """
 
 JS_TEST = """
-describe('waiting list', () => {
-  it('CP-01.3 caps the deadline at the end of registrations', () => {});
-  it('CX-05 full paid journey', () => {});
+describe('checkout', () => {
+  it('CP-01.3 rounds the total to the cent', () => {});
+  it('CX-05 full checkout', () => {});
 });
 """
 
@@ -75,17 +75,17 @@ class CheckTest(unittest.TestCase):
     def test_owned_id_found_passes(self):
         repo = self.repo(
             {"owned": ["RG-01.16"]},
-            {"tests/Unit/MembershipClockTest.php": PHP_TEST},
+            {"tests/Unit/OrderTotalTest.php": PHP_TEST},
         )
         code, out, summary = repo.run()
         self.assertEqual(code, 0)
-        self.assertIn("ok       RG-01.16  tests/Unit/MembershipClockTest.php", out)
-        self.assertIn("`RG-01.16` | `tests/Unit/MembershipClockTest.php`", summary)
+        self.assertIn("ok       RG-01.16  tests/Unit/OrderTotalTest.php", out)
+        self.assertIn("`RG-01.16` | `tests/Unit/OrderTotalTest.php`", summary)
 
     def test_missing_owned_id_fails_and_is_listed(self):
         repo = self.repo(
             {"owned": ["RG-01.16", "RG-02.03", "CA-04.03"]},
-            {"tests/Unit/MembershipClockTest.php": PHP_TEST},
+            {"tests/Unit/OrderTotalTest.php": PHP_TEST},
         )
         code, out, summary = repo.run()
         self.assertEqual(code, 1)
@@ -113,7 +113,7 @@ class CheckTest(unittest.TestCase):
     def test_pending_id_already_cited_suggests_owning_it(self):
         repo = self.repo(
             {"pending": ["RG-01.19"]},
-            {"tests/Unit/MembershipClockTest.php": PHP_TEST},
+            {"tests/Unit/OrderTotalTest.php": PHP_TEST},
         )
         code, out, summary = repo.run()
         self.assertEqual(code, 0)
@@ -123,7 +123,7 @@ class CheckTest(unittest.TestCase):
     def test_ids_cited_in_a_docblock(self):
         repo = self.repo(
             {"owned": ["RG-01.16", "CA-01.15", "RG-01.19"]},
-            {"tests/Unit/MembershipClockTest.php": PHP_TEST},
+            {"tests/Unit/OrderTotalTest.php": PHP_TEST},
         )
         self.assertEqual(repo.run()[0], 0)
 
@@ -135,8 +135,8 @@ class CheckTest(unittest.TestCase):
                 "owned": ["RG-06.18", "RG-06.03", "CN-02", "CP-01.3", "CX-05"],
             },
             {
-                "tests/Unit/MembershipClockTest.php": PHP_TEST,
-                "src/__tests__/waitlist.test.ts": JS_TEST,
+                "tests/Unit/OrderTotalTest.php": PHP_TEST,
+                "src/__tests__/checkout.test.ts": JS_TEST,
             },
         )
         code, out, _ = repo.run()
@@ -145,7 +145,7 @@ class CheckTest(unittest.TestCase):
     def test_only_test_directories_are_searched(self):
         repo = self.repo(
             {"owned": ["RG-02.03"]},
-            {"src/QuotaCalculator.php": "// RG-02.03", "tests/a.php": "<?php"},
+            {"src/OrderTotal.php": "// RG-02.03", "tests/a.php": "<?php"},
         )
         self.assertEqual(repo.run()[0], 1)
 
@@ -206,7 +206,7 @@ class MatchingTest(unittest.TestCase):
     def test_snake_form_in_method_names(self):
         self.assertEqual(sc.find_ids("function test_rg_01_16_offer()"), {"RG-01.16"})
         self.assertEqual(sc.find_ids("function test_CP_01_3()"), {"CP-01.3"})
-        self.assertEqual(sc.find_ids("function test_cn_02_quota()"), {"CN-02"})
+        self.assertEqual(sc.find_ids("function test_cn_02_cart()"), {"CN-02"})
         self.assertEqual(sc.find_ids("function test_cx_05()"), {"CX-05"})
         # camelCase is not read, and a trailing number changes the identifier
         self.assertEqual(sc.find_ids("function testRg_01_16()"), set())

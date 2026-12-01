@@ -80,7 +80,7 @@ requires editing the ruleset, which leaves an audit trail.
 │       ├── action.yml
 │       ├── spec_coverage.py
 │       ├── test_spec_coverage.py
-│       └── README.md               # spec-coverage.json, identifiers of each spec
+│       └── README.md               # spec-coverage.json and citation rules
 └── workflows/
     ├── codeowners-validation.yml   # Validates the caller's CODEOWNERS file
     ├── forge.yml                   # Deploy via Laravel Forge
@@ -333,8 +333,8 @@ jobs:
 Fails when a spec identifier the calling repository owns (`RG-01.16`,
 `CA-04.03`, `CN-02`, `CP-01.3`, `CX-05`) is cited by none of its tests. The
 repository lists the identifiers it owns, and those still pending, in
-`spec-coverage.json` at its root. Format, conventions and the identifiers of
-each spec: [`.github/actions/spec-coverage/README.md`](.github/actions/spec-coverage/README.md).
+`spec-coverage.json` at its root. Format and citation rules:
+[`.github/actions/spec-coverage/README.md`](.github/actions/spec-coverage/README.md).
 
 | Input             | Type      | Default              | Description                                              |
 | ----------------- | --------- | -------------------- | -------------------------------------------------------- |
