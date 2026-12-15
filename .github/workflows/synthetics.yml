@@ -15,6 +15,14 @@
 # Tests triggered from CI never change a monitor's state and send no alert:
 # the result is this job, red when a test fails.
 #
+# An environment stopped outside working hours (a staging schedule) answers
+# 404 to every test. With wake-repository set, a run outside the awake hours
+# first dispatches that repository's schedule workflow (action=start,
+# duration=wake-minutes, so the environment stops again on its own), then
+# leaves the applications wake-wait-minutes to boot. Inside the awake hours
+# nothing is dispatched: a start with a duration would stop a running
+# environment in the middle of the day.
+#
 # Secrets: DD_API_KEY and DD_CI_SYNTHETICS_APP_KEY (application key limited to
 # synthetics_read and synthetics_write). The job fails when the repository
 # cannot read them: a green check that ran nothing would read as a pass.
@@ -37,10 +45,43 @@ on:
         required: false
         default: 30
         type: number
+      wake-repository:
+        description: "owner/repo whose schedule workflow starts the environment when it is stopped (empty: never wake)"
+        required: false
+        default: ""
+        type: string
+      wake-workflow:
+        description: "Workflow file of wake-repository, dispatched on its default branch with inputs action=start and duration"
+        required: false
+        default: staging-schedule.yml
+        type: string
+      awake-days:
+        description: "ISO weekdays (1 = Monday) when the environment runs, space-separated, in UTC"
+        required: false
+        default: "1 2 3 4 5"
+        type: string
+      awake-hours:
+        description: "UTC hours when the environment runs on awake-days, as from-to (24h clock, to excluded)"
+        required: false
+        default: "07-19"
+        type: string
+      wake-minutes:
+        description: "How long the woken environment stays up before it stops again"
+        required: false
+        default: 60
+        type: number
+      wake-wait-minutes:
+        description: "How long to leave the woken applications to boot before the tests"
+        required: false
+        default: 5
+        type: number
     secrets:
       DD_API_KEY:
         required: false
       DD_CI_SYNTHETICS_APP_KEY:
+        required: false
+      WAKE_TOKEN:
+        description: "Token allowed to dispatch wake-workflow in wake-repository (actions: write on that repository only)"
         required: false
 
 permissions:
@@ -64,6 +105,38 @@ jobs:
             echo "::error::DD_API_KEY or DD_CI_SYNTHETICS_APP_KEY is not available to ${GITHUB_REPOSITORY}: add the repository to these organization secrets."
             exit 1
           fi
+
+      # Before waiting for the other checks, so the applications boot while
+      # the deployment finishes.
+      - name: Wake the environment when it is stopped
+        if: inputs.wake-repository != ''
+        env:
+          GH_TOKEN: ${{ secrets.WAKE_TOKEN }}
+          WAKE_REPOSITORY: ${{ inputs.wake-repository }}
+          WAKE_WORKFLOW: ${{ inputs.wake-workflow }}
+          AWAKE_DAYS: ${{ inputs.awake-days }}
+          AWAKE_HOURS: ${{ inputs.awake-hours }}
+          WAKE_MINUTES: ${{ inputs.wake-minutes }}
+          WAKE_WAIT_MINUTES: ${{ inputs.wake-wait-minutes }}
+        run: |
+          set -euo pipefail
+          day=$(date -u +%u)
+          hour=$((10#$(date -u +%H)))
+          from=$((10#${AWAKE_HOURS%-*}))
+          to=$((10#${AWAKE_HOURS#*-}))
+          if [[ " ${AWAKE_DAYS} " == *" ${day} "* ]] && (( hour >= from && hour < to )); then
+            echo "Inside the awake hours (day ${day}, ${hour}h UTC): the environment is up, nothing to wake."
+            exit 0
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::Outside the awake hours but WAKE_TOKEN is not available: the environment stays stopped and the tests will likely fail."
+            exit 0
+          fi
+          echo "Outside the awake hours (day ${day}, ${hour}h UTC): starting the environment for ${WAKE_MINUTES} min through ${WAKE_REPOSITORY}/${WAKE_WORKFLOW}."
+          gh workflow run "$WAKE_WORKFLOW" --repo "$WAKE_REPOSITORY" \
+            -f action=start -f duration="$WAKE_MINUTES"
+          echo "Leaving the applications ${WAKE_WAIT_MINUTES} min to boot."
+          sleep $((WAKE_WAIT_MINUTES * 60))
 
       - name: Wait for the commit's other checks
         env:

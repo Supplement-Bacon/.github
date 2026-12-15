@@ -292,6 +292,12 @@ after each deployment.
 | `services`     | `string` | —         | Space-separated Datadog service names (`service:` tag of tests) |
 | `environment`  | `string` | `staging` | `env:` tag of the tests                                        |
 | `wait-minutes` | `number` | `30`      | How long to wait for the commit's other checks                 |
+| `wake-repository` | `string` | `""` | `owner/repo` whose schedule workflow starts a stopped environment (empty: never wake) |
+| `wake-workflow` | `string` | `staging-schedule.yml` | Workflow of `wake-repository`, dispatched with `action=start` and `duration` |
+| `awake-days` | `string` | `1 2 3 4 5` | ISO weekdays (UTC) when the environment runs |
+| `awake-hours` | `string` | `07-19` | UTC hours when it runs on those days (`to` excluded) |
+| `wake-minutes` | `number` | `60` | How long a woken environment stays up |
+| `wake-wait-minutes` | `number` | `5` | Boot time left to the woken applications before the tests |
 
 - Only the tests tagged `service:<service>` and `env:<environment>` run, so a
   repository never triggers the tests of a product it does not touch.
@@ -306,6 +312,12 @@ after each deployment.
 - Fails when `DD_API_KEY` or `DD_CI_SYNTHETICS_APP_KEY` is not available to
   the repository.
 - The caller grants `checks: read` and `statuses: read`.
+- An environment stopped outside working hours answers 404 to every test.
+  With `wake-repository` and the `WAKE_TOKEN` secret, a run outside the awake
+  hours first starts it through that repository's schedule workflow, for
+  `wake-minutes`, then waits `wake-wait-minutes`. Inside the awake hours
+  nothing is dispatched: a start with a duration would stop the environment
+  in the middle of the day. Without the token, a warning, and the run goes on.
 
 ```yaml
 on:
@@ -452,6 +464,7 @@ The following secrets must be configured at organization level or in the calling
 | `BACKEND_CI_DEPENDENCIES_APP_PRIVATE_KEY` | Laravel Pint, PHPUnit | GitHub App private key                  |
 | `DD_API_KEY`                              | Datadog Code Coverage, PHPUnit, Synthetics | Datadog API key (EU site) |
 | `DD_CI_SYNTHETICS_APP_KEY`                | Synthetics            | Datadog application key, `synthetics_read` and `synthetics_write` only |
+| `WAKE_TOKEN`                              | Synthetics (optional) | Token that may dispatch `wake-workflow` in `wake-repository` (`actions: write` on that repository only) |
 | `FORGE_API_TOKEN`                         | Deploy (Forge)        | Laravel Forge API token                 |
 | `FORGE_ORGANIZATION`                      | Deploy (Forge)        | Forge organization slug (CLI v2)        |
 | `SERVER_ID`                               | Deploy (Forge)        | Forge server ID for CLI context switch  |
