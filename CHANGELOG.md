@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.8.1](https://github.com/Supplement-Bacon/.github/compare/v4.8.0...v4.8.1) (2026-12-22)
+
+
+### Bug fixes
+
+* **synthetics:** fail the job when a test cannot be triggered or found ([1cb01c1](https://github.com/Supplement-Bacon/.github/commit/1cb01c1ff437be79f8f4d41b1e8f4b062da2741f))
+
 ## [4.8.0](https://github.com/Supplement-Bacon/.github/compare/v4.7.1...v4.8.0) (2026-12-01)
 
 
