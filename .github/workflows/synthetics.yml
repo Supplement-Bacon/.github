@@ -136,7 +136,12 @@ jobs:
             fi
             for id in $ids; do
               echo "::group::${query}: ${id}"
-              npx --yes @datadog/datadog-ci@5.28.0 synthetics run-tests --public-id "$id" || status=1
+              # A test datadog-ci cannot trigger (403: the key cannot read
+              # one of its global variables, rate limit, Datadog outage) or
+              # cannot find is a failure: without these flags datadog-ci
+              # exits 0 and the job reads as a pass that ran nothing.
+              npx --yes @datadog/datadog-ci@5.28.0 synthetics run-tests --public-id "$id" \
+                --failOnCriticalErrors --failOnMissingTests || status=1
               echo "::endgroup::"
             done
           done
