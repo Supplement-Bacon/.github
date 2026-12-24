@@ -5,7 +5,9 @@
 # Only the tests tagged service:<one of the inputs> and env:<environment> run
 # (plethore-infra, envs/paris-society/datadog): a repository never triggers the
 # tests of a product it does not touch. They run one after the other: a staging
-# API on a small instance cannot take several browser journeys at once.
+# API on a small instance cannot take several browser journeys at once. Tests
+# also tagged phase:deferred (a phase of a journey that only works on its own
+# schedule) are left to that schedule and never triggered from here.
 #
 # Before running, the job waits until every other check of the tested commit
 # has ended (the staging deployment of dev, a Vercel build, the pull request's
@@ -124,14 +126,23 @@ jobs:
           # search per service. A service without any test is not an error.
           for service in $SERVICES; do
             query="tag:service:${service} env:${ENVIRONMENT}"
-            ids=$(
+            tests=$(
               curl -fsS -G "https://api.${DATADOG_SITE}/api/v1/synthetics/tests/search" \
                 --data-urlencode "text=${query}" --data-urlencode "count=100" \
                 -H "DD-API-KEY: ${DATADOG_API_KEY}" -H "DD-APPLICATION-KEY: ${DATADOG_APP_KEY}" \
-                | jq -r '.tests[].public_id'
+                | jq -ce '.tests'
             ) || { echo "::error::Searching the Synthetics tests (${query}) failed."; status=1; continue; }
+            # A test tagged phase:deferred is one phase of a journey split
+            # across time (a later phase only works hours after the first, on
+            # its own schedule): triggered out of order it fails for no fault
+            # of the commit. Its schedule runs it; CI never does.
+            deferred=$(jq -r '.[] | select((.tags // []) | index("phase:deferred")) | .public_id' <<<"$tests")
+            ids=$(jq -r '.[] | select((.tags // []) | index("phase:deferred") | not) | .public_id' <<<"$tests")
+            if [ -n "$deferred" ]; then
+              echo "Skipped for ${query}, tagged phase:deferred: $(echo "$deferred" | paste -sd, -)"
+            fi
             if [ -z "$ids" ]; then
-              echo "No Synthetics test for ${query}."
+              echo "No Synthetics test to run for ${query}."
               continue
             fi
             for id in $ids; do

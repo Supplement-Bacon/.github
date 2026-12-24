@@ -295,6 +295,10 @@ after each deployment.
 
 - Only the tests tagged `service:<service>` and `env:<environment>` run, so a
   repository never triggers the tests of a product it does not touch.
+- Tests also tagged `phase:deferred` are skipped and their public ids logged:
+  they are one phase of a journey that only works on its own schedule (a later
+  phase run hours after the first). A service whose every test is deferred
+  runs nothing and passes, like a service without any test.
 - The tests run one after the other: `datadog-ci` would start them all at
   once, and three browser journeys together saturated the single small
   staging instance of the membership API (504s, then a restart by Clever
