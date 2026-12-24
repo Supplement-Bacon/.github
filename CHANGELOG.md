@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.9.0](https://github.com/Supplement-Bacon/.github/compare/v4.8.1...v4.9.0) (2026-12-24)
+
+
+### Features
+
+* **synthetics:** skip tests tagged phase:deferred ([82cf5ba](https://github.com/Supplement-Bacon/.github/commit/82cf5ba9f3dfa7beaf0b16e3aae3719d1d4fc6d1))
+* **synthetics:** skip tests tagged phase:deferred ([5f7d54c](https://github.com/Supplement-Bacon/.github/commit/5f7d54cbfd7c15f8c6284b0e2f5b620818c16495))
+
 ## [4.8.1](https://github.com/Supplement-Bacon/.github/compare/v4.8.0...v4.8.1) (2026-12-22)
 
 
