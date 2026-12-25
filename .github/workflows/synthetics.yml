@@ -39,6 +39,11 @@ on:
         required: false
         default: 30
         type: number
+      runner:
+        required: false
+        type: string
+        default: ""
+        description: "Runner label of the job. Empty: the caller's organization variable CI_RUNNER, else ubuntu-latest"
     secrets:
       DD_API_KEY:
         required: false
@@ -51,7 +56,7 @@ permissions:
 
 jobs:
   synthetics:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     # A new push to the pull request replaces the run of the previous commit.
     concurrency:

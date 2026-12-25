@@ -43,8 +43,8 @@ on:
       runner:
         required: false
         type: string
-        default: "ubuntu-latest"
-        description: "Runner label of the test job, e.g. an organization larger runner (more cores make --parallel worth it)"
+        default: ""
+        description: "Runner label of the test job. Empty: the caller's organization variable CI_RUNNER_LARGE, else CI_RUNNER, else ubuntu-latest"
 
 permissions:
   contents: read
@@ -53,7 +53,7 @@ permissions:
 jobs:
   phpunit:
     if: inputs.run-example-tests != true
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER_LARGE || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6

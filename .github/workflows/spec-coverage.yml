@@ -26,13 +26,18 @@ on:
         required: false
         default: true
         type: boolean
+      runner:
+        required: false
+        type: string
+        default: ""
+        description: "Runner label of the job. Empty: the caller's organization variable CI_RUNNER, else ubuntu-latest"
 
 permissions:
   contents: read
 
 jobs:
   spec-coverage:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6

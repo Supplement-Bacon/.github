@@ -14,6 +14,11 @@ on:
         required: false
         type: string
         default: ""
+      runner:
+        required: false
+        type: string
+        default: ""
+        description: "Runner label of the job. Empty: the caller's organization variable CI_RUNNER, else ubuntu-latest"
 
 permissions:
   contents: read
@@ -21,7 +26,7 @@ permissions:
 
 jobs:
   factory-coverage:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
 
     steps:
       - name: Checkout code

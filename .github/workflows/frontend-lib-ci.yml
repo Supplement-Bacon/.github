@@ -7,10 +7,15 @@ on:
         required: false
         type: string
         default: "25"
+      runner:
+        required: false
+        type: string
+        default: ""
+        description: "Runner label of the job. Empty: the caller's organization variable CI_RUNNER, else ubuntu-latest"
 
 jobs:
   format_and_lint:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
 
     permissions:
       contents: write
