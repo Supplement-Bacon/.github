@@ -51,7 +51,7 @@ permissions:
 
 jobs:
   synthetics:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     # A new push to the pull request replaces the run of the previous commit.
     concurrency:

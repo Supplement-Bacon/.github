@@ -108,6 +108,14 @@ repository only. Everything else is `workflow_call`.
 
 All workflows are triggered via `workflow_call` and are designed to be called from other repositories in the organization.
 
+**Runner.** The CI workflows (Laravel Pint, PHPUnit, Datadog Code Coverage, Model Coverage,
+Frontend Lib CI, CODEOWNERS Validation, Synthetics, Spec Coverage) run on the caller's organization
+variable `CI_RUNNER`, and PHPUnit on `CI_RUNNER_LARGE` first; unset, `ubuntu-latest`. A reusable
+workflow reads the caller repository's variables, so an organization owner moves a set of
+repositories (Pléthore's to Ubicloud's `ubicloud-standard-2`) or rolls them back by editing the
+variable and its repository list. The deploy workflows (`clever.yml`, `forge.yml`) stay on
+`ubuntu-latest`: their production credentials never reach a third-party runner.
+
 ### Laravel Pint
 
 > `.github/workflows/laravel-pint.yml`
@@ -139,6 +147,7 @@ Inputs:
 - `run-phpunit-coverage` (`boolean`, optional) — **Deprecated, no effect.** The base-branch coverage job it toggled was removed.
 - `extra_owner` (`string`, optional, default: `""`) — Optional second owner (organization/user) for additional private repos.
 - `extra_repositories` (`string`, optional, default: `""`) — Newline-separated repositories for `extra_owner`.
+- `runner` (`string`, optional, default: `""`) — Runner label of the test job; empty reads `CI_RUNNER_LARGE`, then `CI_RUNNER`, then `ubuntu-latest`.
 
 **Jobs:**
 

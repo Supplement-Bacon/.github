@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   coverage:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       # Checked out at the commit the tests ran on: datadog-ci reads the git
       # metadata (commit, branch, diff) from this checkout, and the paths in
