@@ -1,5 +1,14 @@
 # Changelog
 
+## [4.10.0](https://github.com/Supplement-Bacon/.github/compare/v4.9.0...v4.10.0) (2026-12-25)
+
+
+### Features
+
+* **runners:** let every CI workflow take a runner input ([d3862eb](https://github.com/Supplement-Bacon/.github/commit/d3862eb301f07442d354f04ad70cae0b6ef6be1c))
+* **runners:** run the CI workflows on the caller's CI_RUNNER variable ([a11370f](https://github.com/Supplement-Bacon/.github/commit/a11370f10845c4acad16507e28adf088d7603f08))
+* **runners:** run the CI workflows on the caller's CI_RUNNER variable ([91025cb](https://github.com/Supplement-Bacon/.github/commit/91025cb8e5f78d10cc1dbd2c3982cc166ba10cec))
+
 ## [4.9.0](https://github.com/Supplement-Bacon/.github/compare/v4.8.1...v4.9.0) (2026-12-24)
 
 
