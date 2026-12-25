@@ -22,13 +22,18 @@ on:
         type: string
         default: ""
         description: "Comma-separated flags to group reports (e.g. type:unit-tests)"
+      runner:
+        required: false
+        type: string
+        default: ""
+        description: "Runner label of the job. Empty: the caller's organization variable CI_RUNNER, else ubuntu-latest"
 
 permissions:
   contents: read
 
 jobs:
   coverage:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       # Checked out at the commit the tests ran on: datadog-ci reads the git
       # metadata (commit, branch, diff) from this checkout, and the paths in

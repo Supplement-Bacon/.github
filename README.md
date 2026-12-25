@@ -110,7 +110,9 @@ All workflows are triggered via `workflow_call` and are designed to be called fr
 
 **Runner.** The CI workflows (Laravel Pint, PHPUnit, Datadog Code Coverage, Model Coverage,
 Frontend Lib CI, CODEOWNERS Validation, Synthetics, Spec Coverage) run on the caller's organization
-variable `CI_RUNNER`, and PHPUnit on `CI_RUNNER_LARGE` first; unset, `ubuntu-latest`. A reusable
+variable `CI_RUNNER`, and PHPUnit on `CI_RUNNER_LARGE` first; unset, `ubuntu-latest`. Each takes a
+`runner` input that wins over the variables, for a caller that wants its runner written in its
+workflow or must stay off the organization's choice. A reusable
 workflow reads the caller repository's variables, so an organization owner moves a set of
 repositories (Pléthore's to Ubicloud's `ubicloud-standard-2`) or rolls them back by editing the
 variable and its repository list. The deploy workflows (`clever.yml`, `forge.yml`) stay on
