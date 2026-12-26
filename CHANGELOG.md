@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.11.0](https://github.com/Supplement-Bacon/.github/compare/v4.10.0...v4.11.0) (2026-12-26)
+
+
+### Features
+
+* **clever:** deploy only the monorepo apps whose inputs changed ([7a0cda4](https://github.com/Supplement-Bacon/.github/commit/7a0cda4728802274b7e639bbf94471a69a5f929c))
+* **monorepo:** déploiement sélectif des apps, app_folder et synthetics par service ([7c2a01c](https://github.com/Supplement-Bacon/.github/commit/7c2a01cfbe846052a678d9993e36f496298fdf05))
+* **monorepo:** run the PHP workflows in an app folder and filter Clever Synthetics by service ([0e0602d](https://github.com/Supplement-Bacon/.github/commit/0e0602d08c9f4e5c7fd568be6f0cdfd3ba0fdd1e))
+
+
+### Bug fixes
+
+* **clever:** wire ref end to end and harden the targets calculation ([a8f707a](https://github.com/Supplement-Bacon/.github/commit/a8f707a4cc358758c22a2007937eac2449dd3edf))
+
 ## [4.10.0](https://github.com/Supplement-Bacon/.github/compare/v4.9.0...v4.10.0) (2026-12-25)
 
 
