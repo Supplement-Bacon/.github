@@ -13,7 +13,10 @@
 //   TARGETS_MODE        deploy | pr
 //   TARGETS_APPS        JSON list of targets
 //   TARGETS_FORCE       space/comma separated keys, or "all"      (deploy)
-//   TARGETS_REF         when set, only forced targets, no history test (deploy)
+//   TARGETS_REF         when set, only forced targets, no history test;
+//                       requires TARGETS_FORCE                    (deploy)
+//   TARGETS_FIRST_KEY, TARGETS_LAST_KEY  keys reported as outputs bo and
+//                       application (default back-office, application) (deploy)
 //   TARGETS_PREFIX, TARGETS_CLEVER_ENV   Clever name = <prefix>-<app>-<env>
 //   TARGETS_ORG         Clever organisation id, to link the apps by name
 //   TARGETS_BASE        revision to compare with                  (pr)
@@ -23,12 +26,22 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
-const EXCLUDES = [
-  ':(exclude,glob)**/tests/**',
-  ':(exclude,glob)**/docs/**',
-  ':(exclude,glob)**/*.md',
-  ':(exclude).github',
-];
+// Never an input of a target, whatever the entry: .github.
+const EXCLUDES = [':(exclude).github'];
+
+// Whether a changed file counts as an input, given the entries of its target:
+// - anything under a tests/ folder never counts;
+// - <entry>/docs/** never counts (the docs folder at the root of the app or of
+//   a path repository, not e.g. public/docs, which the app serves);
+// - *.md never counts, except under a resources/ or public/ folder (Markdown
+//   pages the app renders or serves).
+function isInput(file, entries) {
+  const parts = file.split('/');
+  if (parts.slice(0, -1).includes('tests')) return false;
+  if (entries.some((e) => file.startsWith(e === '.' ? 'docs/' : `${e}/docs/`))) return false;
+  if (file.endsWith('.md') && !parts.slice(0, -1).some((p) => p === 'resources' || p === 'public')) return false;
+  return true;
+}
 
 function run(cmd, args, opts = {}) {
   const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...opts });
@@ -67,9 +80,11 @@ function normalize(p) {
 
 // Files changed between `from` and HEAD under the given entries.
 function changedFiles(from, entries) {
-  const r = run('git', ['diff', '--name-only', `${from}..HEAD`, '--', ...entries, ...EXCLUDES]);
+  // --no-renames: rename detection reads blobs, which a partial clone
+  // (filter: blob:none) without credentials cannot download.
+  const r = run('git', ['diff', '--name-only', '--no-renames', `${from}..HEAD`, '--', ...entries, ...EXCLUDES]);
   if (r.status !== 0) return null;
-  return r.stdout.split('\n').filter(Boolean);
+  return r.stdout.split('\n').filter(Boolean).filter((f) => isInput(f, entries));
 }
 
 // Commit of the latest successful DEPLOY of a Clever application. An UNDEPLOY
@@ -92,6 +107,8 @@ function deployedCommit(name, org) {
   // Newest first when the events carry a date, else the API order (newest first).
   const dated = ok.every((e) => e.date !== undefined && e.date !== null);
   const latest = dated ? [...ok].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))[0] : ok[0];
+  // A commit that is not a full SHA cannot be trusted: treated as unknown.
+  if (!/^[0-9a-f]{40}$/i.test(String(latest.commit))) return { error: `${name}: activity returned an invalid commit` };
   return { commit: String(latest.commit) };
 }
 
@@ -116,6 +133,10 @@ function decideDeploy(targets, env) {
   const force = (env.TARGETS_FORCE || '').split(/[\s,]+/).filter(Boolean);
   const forceAll = force.includes('all');
   const ref = env.TARGETS_REF || '';
+  const valid = targets.map((t) => t.key);
+  const unknown = force.filter((k) => k !== 'all' && !valid.includes(k));
+  if (unknown.length) throw new Error(`unknown force key ${unknown.join(', ')}; valid keys: ${valid.join(', ')}, all`);
+  if (ref && !force.length) throw new Error(`ref ${ref} needs force: it deploys only the forced targets (a target key list, or all)`);
   const cleverName = (app) => (env.TARGETS_PREFIX ? `${env.TARGETS_PREFIX}-${app}-${env.TARGETS_CLEVER_ENV}` : app);
   return targets.map((t) => {
     if (forceAll || force.includes(t.key)) return { ...t, deploy: true, reason: 'forced' };
@@ -196,9 +217,11 @@ function main(env = process.env) {
   if (mode !== 'deploy') throw new Error(`unknown mode ${mode}`);
   const rows = decideDeploy(targets, env);
   const picked = rows.filter((r) => r.deploy);
-  setOutput('bo', String(picked.some((r) => r.key === 'back-office')));
-  setOutput('application', String(picked.some((r) => r.key === 'application')));
-  setOutput('others', { include: picked.filter((r) => r.key !== 'back-office' && r.key !== 'application').map(item) });
+  const first = env.TARGETS_FIRST_KEY || 'back-office';
+  const last = env.TARGETS_LAST_KEY || 'application';
+  setOutput('bo', String(picked.some((r) => r.key === first)));
+  setOutput('application', String(picked.some((r) => r.key === last)));
+  setOutput('others', { include: picked.filter((r) => r.key !== first && r.key !== last).map(item) });
   setOutput('any', String(picked.length > 0));
   summary('Deployment targets', 'Deploy', rows);
 }
@@ -206,4 +229,4 @@ function main(env = process.env) {
 if (require.main === module) {
   try { main(); } catch (e) { console.error(`::error::${e.message}`); process.exit(1); }
 }
-module.exports = { entriesOf, deployedCommit, main };
+module.exports = { entriesOf, deployedCommit, isInput, main };

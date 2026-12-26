@@ -21,14 +21,16 @@ function sh(cwd, cmd, args) {
 }
 
 // A throwaway repository and a fake `clever` that answers from <dir>/activity/<name>.json.
-function fixture() {
+function fixture(opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'targets-'));
   const bin = path.join(dir, 'bin');
   const repo = path.join(dir, 'repo');
   fs.mkdirSync(bin);
   fs.mkdirSync(path.join(dir, 'activity'));
   fs.mkdirSync(repo);
+  const which = (c) => spawnSync('sh', ['-c', `command -v ${c}`], { encoding: 'utf8' }).stdout.trim();
   fs.writeFileSync(path.join(bin, 'clever'), `#!/bin/sh
+echo "$*" >> "${path.join(dir, 'clever.log')}"
 case "$1" in
   link) exit 0 ;;
   activity)
@@ -37,6 +39,17 @@ case "$1" in
     f="${path.join(dir, 'activity')}/$name.json"
     [ -f "$f" ] && cat "$f" || exit 1 ;;
 esac
+`, { mode: 0o755 });
+  // A git that fails on `diff`, and a PATH without clever, on demand.
+  const realGit = which('git');
+  const realNode = which('node');
+  fs.mkdirSync(path.join(dir, 'nobin'));
+  fs.symlinkSync(realGit, path.join(dir, 'nobin', 'git'));
+  fs.symlinkSync(realNode, path.join(dir, 'nobin', 'node'));
+  fs.mkdirSync(path.join(dir, 'badgit'));
+  fs.writeFileSync(path.join(dir, 'badgit', 'git'), `#!/bin/sh
+[ "$1" = diff ] && exit 128
+exec "${realGit}" "$@"
 `, { mode: 0o755 });
   const w = (file, body) => {
     fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
@@ -62,8 +75,8 @@ esac
     fs.writeFileSync(out, '');
     const r = spawnSync('node', [SCRIPT], {
       cwd: repo, encoding: 'utf8',
-      env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME, GITHUB_OUTPUT: out, TARGETS_APPS: JSON.stringify(TARGETS),
-        TARGETS_PREFIX: 'p', TARGETS_CLEVER_ENV: 'staging', ...env },
+      env: { PATH: env.PATHMODE === 'noclever' ? path.join(dir, 'nobin') : env.PATHMODE === 'badgit' ? `${path.join(dir, 'badgit')}:${bin}:${process.env.PATH}` : `${bin}:${process.env.PATH}`, HOME: process.env.HOME, GITHUB_OUTPUT: out, TARGETS_APPS: JSON.stringify(TARGETS),
+        TARGETS_PREFIX: 'p', TARGETS_CLEVER_ENV: 'staging', ...env, PATHMODE: undefined },
     });
     const outputs = {};
     for (const l of fs.readFileSync(out, 'utf8').split('\n').filter(Boolean)) {
@@ -160,14 +173,118 @@ test('the nightly UNDEPLOY does not hide the deployed commit; the latest DEPLOY 
   assert.strictEqual(r.outputs.any, 'false');
 });
 
-test('a ref only deploys the forced targets, without history tests', () => {
+test('a ref deploys only the forced targets, without history tests; without force it fails', () => {
   const f = fixture();
   f.commit('init');
-  const none = f.exec({ TARGETS_REF: 'v1' });
-  assert.strictEqual(none.outputs.any, 'false');
   const forced = f.exec({ TARGETS_REF: 'v1', TARGETS_FORCE: 'back-office' });
+  assert.strictEqual(forced.status, 0, forced.stderr);
   assert.strictEqual(forced.outputs.bo, 'true');
   assert.deepStrictEqual(forced.keys, []);
+  assert.strictEqual(forced.outputs.application, 'false');
+  assert.ok(!fs.existsSync(path.join(f.dir, 'clever.log')), 'no activity read with a ref');
+  const none = f.exec({ TARGETS_REF: 'v1' });
+  assert.notStrictEqual(none.status, 0);
+  assert.match(none.stderr, /needs force/);
+});
+
+test('an unknown force key fails and lists the valid keys', () => {
+  const f = fixture();
+  f.commit('init');
+  const r = f.exec({ TARGETS_FORCE: 'back-ofice' });
+  assert.notStrictEqual(r.status, 0);
+  assert.match(r.stderr, /unknown force key back-ofice; valid keys: back-office, webhook, application, all/);
+});
+
+test('a deployed commit that is not an ancestor of HEAD deploys (exit 1)', () => {
+  const f = fixture();
+  const c1 = f.commit('init');
+  allAt(f, c1);
+  f.sh('git', ['checkout', '-q', '-b', 'other']);
+  f.w('apps/back-office/src/o.php', '<?php');
+  const other = f.commit('other branch');
+  f.sh('git', ['checkout', '-q', 'main']);
+  f.w('apps/webhook/src/m.php', '<?php');
+  f.commit('main');
+  f.deployed('p-back-office-staging', [f.ok(other, '2026-01-01')]);
+  const r = f.exec();
+  assert.strictEqual(r.outputs.bo, 'true');
+  assert.match(fs.readFileSync(path.join(f.dir, 'out'), 'utf8'), /others=/);
+});
+
+test('a failing git diff deploys instead of skipping', () => {
+  const f = fixture();
+  const c1 = f.commit('init');
+  allAt(f, c1);
+  const r = f.exec({ PATHMODE: 'badgit' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.outputs.bo, 'true');
+  assert.strictEqual(r.outputs.application, 'true');
+  assert.deepStrictEqual(r.keys, ['webhook']);
+});
+
+test('a missing clever binary (127) deploys everything', () => {
+  const f = fixture();
+  f.commit('init');
+  const r = f.exec({ PATHMODE: 'noclever' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.outputs.bo, 'true');
+  assert.strictEqual(r.outputs.application, 'true');
+  assert.deepStrictEqual(r.keys, ['webhook']);
+});
+
+test('with an organisation the application is linked by name, then read by alias', () => {
+  const f = fixture();
+  const c1 = f.commit('init');
+  allAt(f, c1);
+  const r = f.exec({ TARGETS_ORG: 'orga_x' });
+  assert.strictEqual(r.outputs.any, 'false');
+  const log = fs.readFileSync(path.join(f.dir, 'clever.log'), 'utf8');
+  assert.match(log, /link p-back-office-staging --org orga_x --alias p-back-office-staging/);
+  assert.match(log, /activity --alias p-back-office-staging --show-all --format json/);
+});
+
+test('webhook with a single app behind deploys both apps', () => {
+  const f = fixture();
+  const c1 = f.commit('init');
+  f.w('apps/webhook/src/b.php', '<?php');
+  const c2 = f.commit('webhook');
+  allAt(f, c2);
+  f.deployed('p-webhook-worker-staging', [f.ok(c1, '2026-01-01')]);
+  const r = f.exec();
+  assert.deepStrictEqual(r.keys, ['webhook']);
+  assert.strictEqual(JSON.parse(r.outputs.others).include[0].apps, 'webhook-api webhook-worker');
+  assert.strictEqual(r.outputs.bo, 'false');
+});
+
+test('a commit that is not 40 hexadecimal characters is unknown: deploy', () => {
+  const f = fixture();
+  const c1 = f.commit('init');
+  allAt(f, c1);
+  f.deployed('p-back-office-staging', [f.ok('HEAD', '2026-01-01')]);
+  assert.strictEqual(f.exec().outputs.bo, 'true');
+});
+
+test('custom first and last keys drive the bo and application outputs', () => {
+  const f = fixture();
+  const c1 = f.commit('init');
+  allAt(f, c1);
+  const r = f.exec({ TARGETS_FORCE: 'webhook,back-office', TARGETS_FIRST_KEY: 'webhook', TARGETS_LAST_KEY: 'back-office' });
+  assert.strictEqual(r.outputs.bo, 'true');
+  assert.strictEqual(r.outputs.application, 'true');
+  assert.deepStrictEqual(r.keys, []);
+});
+
+test('Markdown under resources/ or public/ and public/docs stay inputs; docs/, tests and other Markdown do not', () => {
+  const { isInput } = require('./clever-targets.js');
+  const e = ['apps/a', 'packages/core'];
+  assert.strictEqual(isInput('apps/a/resources/views/page.md', e), true);
+  assert.strictEqual(isInput('apps/a/public/help.md', e), true);
+  assert.strictEqual(isInput('apps/a/public/docs/index.html', e), true);
+  assert.strictEqual(isInput('apps/a/docs/guide.html', e), false);
+  assert.strictEqual(isInput('packages/core/docs/x.txt', e), false);
+  assert.strictEqual(isInput('apps/a/README.md', e), false);
+  assert.strictEqual(isInput('apps/a/src/tests/x.php', e), false);
+  assert.strictEqual(isInput('apps/a/src/a.php', e), true);
 });
 
 test('a single-app repository (folder .) takes the whole repository as input', () => {

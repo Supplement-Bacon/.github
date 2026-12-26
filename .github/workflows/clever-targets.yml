@@ -18,6 +18,21 @@ on:
         description: "GitHub environment holding the secrets (staging, production)"
         required: true
         type: string
+      targets_environment:
+        description: "GitHub environment of the targets job, which only reads the Clever activity. Empty: environment. In production, give a dedicated unprotected environment holding CLEVER_TOKEN and CLEVER_SECRET, so the job does not ask for the production approvals a second time"
+        required: false
+        default: ""
+        type: string
+      first_key:
+        description: "Key of the target reported by the output bo"
+        required: false
+        default: back-office
+        type: string
+      last_key:
+        description: "Key of the target reported by the output application"
+        required: false
+        default: application
+        type: string
       apps:
         description: 'JSON list of targets: [{"key","folder","clever_apps":[application keys],"datadog_service"}]'
         required: true
@@ -43,7 +58,7 @@ on:
         default: ""
         type: string
       ref:
-        description: "Ref to deploy (workflow_dispatch): only the forced targets, at this ref, without history test"
+        description: "Ref to deploy (workflow_dispatch): only the forced targets, at this ref, without history test; force is then required"
         required: false
         default: ""
         type: string
@@ -72,7 +87,7 @@ permissions:
 jobs:
   targets:
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
+    environment: ${{ inputs.targets_environment || inputs.environment }}
     timeout-minutes: 10
     outputs:
       bo: ${{ steps.targets.outputs.bo }}
@@ -107,3 +122,5 @@ jobs:
           prefix: ${{ inputs.prefix }}
           clever_environment: ${{ inputs.clever_environment }}
           organisation: ${{ inputs.organisation }}
+          first_key: ${{ inputs.first_key }}
+          last_key: ${{ inputs.last_key }}

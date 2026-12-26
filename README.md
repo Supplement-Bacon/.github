@@ -243,10 +243,14 @@ tagged `suite:cutover` for the environment. Secrets: `CLEVER_TOKEN`,
 | `synthetics`          | `boolean` | ❌       | `true`  | Run the Synthetics checks after the deployment                              |
 | `synthetics_services` | `string`  | ❌       | `""`    | Space-separated Datadog services: one run per service, filtered by `tag:service:<service>`. Empty: one run, no service filter |
 | `synthetics_blocking` | `boolean` | ❌       | `false` | A failing check turns the `synthetics` job red |
+| `ref`                 | `string`  | ❌       | `""`    | Ref (branch, tag, SHA) to check out and deploy. Empty: the commit of the triggering event, as before |
 | `concurrency_group`   | `boolean` | ❌       | `true`  | Use the workflow's own `clever-deploy-<repo>-<env>` group; `false` when the caller holds the group |
 
 `synthetics_blocking` (`boolean`, default `false`): with `true`, a failing Synthetics check
 turns the `synthetics` job red; by default it only reports (`continue-on-error`).
+`ref` (`string`, default empty): the ref `clever.yml` checks out and deploys. A caller that deploys
+a given ref (manual run) passes the same `ref` to `clever-targets.yml` and to every `clever.yml`
+call, with `force`; empty, the event's commit is deployed, as before.
 `concurrency_group` (`boolean`, default `true`): the workflow serialises deployments of the
 repository and environment in the group `clever-deploy-<repo>-<env>`. A caller that runs it
 several times (a matrix) must pass `false` and hold one group itself, because a group keeps a
@@ -279,15 +283,18 @@ the deployment side needs for `CLEVER_TOKEN` / `CLEVER_SECRET`.
 | `prefix`             | `string` | ❌       | `""`    | Clever application name prefix, as in `clever.yml`                          |
 | `clever_environment` | `string` | ❌       | `""`    | Clever application name suffix (`staging`, `prod`)                          |
 | `organisation`       | `string` | ❌       | `""`    | Organisation ID: the applications are linked by name inside it              |
-| `force`              | `string` | ❌       | `""`    | Target keys to deploy anyway (space or comma separated), or `all`           |
-| `ref`                | `string` | ❌       | `""`    | Ref to deploy: only the forced targets, at that ref, no history test        |
+| `force`              | `string` | ❌       | `""`    | Target keys to deploy anyway (space or comma separated), or `all`; an unknown key fails and lists the valid ones |
+| `ref`                | `string` | ❌       | `""`    | Ref to deploy: only the forced targets, at that ref, no history test; **requires `force`** (fails otherwise) |
+| `targets_environment`| `string` | ❌       | `""`    | GitHub environment of the `targets` job only; empty: `environment` |
+| `first_key`          | `string` | ❌       | `back-office` | Key of the target reported by the output `bo` |
+| `last_key`           | `string` | ❌       | `application` | Key of the target reported by the output `application` |
 
 `clever_apps` lists the application **keys** of `clever.yml` (default: the target's key); the
 Clever name is `<prefix>-<key>-<clever_environment>`, so a webhook API and its worker are one
 target: `"clever_apps": ["webhook-api", "webhook-worker"]`. Without `prefix`, they are full names.
 
-Outputs: `bo` and `application` (`'true'`/`'false'`: the targets whose key is `back-office` and
-`application`), `others` (matrix `{"include":[{key, folder, apps, datadog_service}]}` of the other
+Outputs: `bo` and `application` (`'true'`/`'false'`: the targets whose key is `first_key` and
+`last_key`, by default `back-office` and `application`), `others` (matrix `{"include":[{key, folder, apps, datadog_service}]}` of the other
 selected targets, `apps` being the space-separated keys to give `clever.yml`), `any`. A table
 target → deployed or not → reason goes to the job summary.
 
@@ -303,8 +310,22 @@ The deployed commit is the latest event of `clever activity --show-all --format 
 `state == "OK"`, `action == "DEPLOY"` and a commit. The nightly stop (an `UNDEPLOY`, no commit) is
 therefore ignored and the wake-up redeploys the same commit. The inputs of a target are
 `<folder>/**` plus the Composer `type: path` repositories of `<folder>/composer.json`, followed
-transitively; `**/tests/**`, `**/docs/**`, `**/*.md` and `.github/**` never count. A single-app
-repository (`folder: "."`) takes the whole repository as input.
+transitively. What never counts: `.github/**`; anything under a `tests/` folder; `<entry>/docs/**`
+(the `docs/` folder at the root of the app or of a path repository, so a `public/docs/` the app
+serves stays an input); `*.md` files, except under a `resources/` or `public/` folder (Markdown
+pages the app renders or serves). A single-app repository (`folder: "."`) takes the whole
+repository as input, with the same exclusions. A path repository outside the repository (a
+`url` going above its root) cannot be tracked and widens the input to the whole repository.
+
+The history is read from a partial clone (`filter: blob:none`, no credentials after checkout):
+the diff runs with `--no-renames`, since rename detection would need to download blobs.
+
+**Environment of the `targets` job.** The job declares a GitHub environment to get
+`CLEVER_TOKEN` and `CLEVER_SECRET`. With a protected production environment (required
+reviewers), `targets` would ask for approval, then each deployment again. Recommended: pass
+`targets_environment` with a dedicated environment without protection rules that holds the same
+two secrets, and keep `environment: production` for the deployments (`clever.yml`) only. The
+job only reads the Clever activity.
 
 #### Example: monorepo deployment pipeline
 
@@ -319,7 +340,7 @@ on:
         description: "Target keys to deploy anyway, or all"
         default: ""
       ref:
-        description: "Ref to deploy (forced targets only)"
+        description: "Ref to deploy (needs force; forced targets only)"
         default: ""
 
 # One deployment pipeline per environment, never cancelled: clever.yml is called
@@ -337,6 +358,8 @@ jobs:
     secrets: inherit
     with:
       environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      # Unprotected environment holding CLEVER_TOKEN and CLEVER_SECRET (read-only job).
+      targets_environment: ${{ github.ref_name == 'main' && 'production-targets' || 'staging' }}
       clever_environment: ${{ github.ref_name == 'main' && 'prod' || 'staging' }}
       prefix: plethore-ps
       organisation: ${{ vars.CLEVER_ORGANISATION_ID }}
@@ -360,6 +383,7 @@ jobs:
       prefix: plethore-ps
       organisation: ${{ vars.CLEVER_ORGANISATION_ID }}
       apps: back-office
+      ref: ${{ inputs.ref }}
       concurrency_group: false
       synthetics_services: plethore-back-office-api
       synthetics_blocking: ${{ github.ref_name != 'main' }}
@@ -379,6 +403,7 @@ jobs:
       prefix: plethore-ps
       organisation: ${{ vars.CLEVER_ORGANISATION_ID }}
       apps: ${{ matrix.apps }}
+      ref: ${{ inputs.ref }}
       concurrency_group: false
       synthetics_services: ${{ matrix.datadog_service }}
       synthetics_blocking: ${{ github.ref_name != 'main' }}
@@ -394,6 +419,7 @@ jobs:
       prefix: plethore-ps
       organisation: ${{ vars.CLEVER_ORGANISATION_ID }}
       apps: application
+      ref: ${{ inputs.ref }}
       concurrency_group: false
       synthetics_services: plethore-application-api
       synthetics_blocking: ${{ github.ref_name != 'main' }}

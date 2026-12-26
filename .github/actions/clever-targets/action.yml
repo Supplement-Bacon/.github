@@ -16,7 +16,7 @@ inputs:
   ref:
     required: false
     default: ""
-    description: "deploy: when set (the caller checked it out), only the forced targets are deployed, without any history test"
+    description: "deploy: when set (the caller checked it out), only the forced targets are deployed, without any history test; force is then required"
   prefix:
     required: false
     default: ""
@@ -29,6 +29,14 @@ inputs:
     required: false
     default: ""
     description: "deploy: Clever organisation ID; the applications are linked by name inside it before reading their activity"
+  first_key:
+    required: false
+    default: back-office
+    description: "deploy: key of the target reported by the output bo (deployed first)"
+  last_key:
+    required: false
+    default: application
+    description: "deploy: key of the target reported by the output application (deployed last)"
   base:
     required: false
     default: ""
@@ -67,5 +75,7 @@ runs:
         TARGETS_PREFIX: ${{ inputs.prefix }}
         TARGETS_CLEVER_ENV: ${{ inputs.clever_environment }}
         TARGETS_ORG: ${{ inputs.organisation }}
+        TARGETS_FIRST_KEY: ${{ inputs.first_key }}
+        TARGETS_LAST_KEY: ${{ inputs.last_key }}
         TARGETS_BASE: ${{ inputs.base }}
       run: node "$GITHUB_ACTION_PATH/clever-targets.js"
