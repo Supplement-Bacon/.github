@@ -1,0 +1,109 @@
+# Which apps of a monorepo to deploy to Clever Cloud.
+#
+# For every target, reads the commit each of its Clever applications runs (the
+# latest successful DEPLOY in `clever activity`) and selects the target when its
+# inputs changed since then. The calculation is the composite action
+# .github/actions/clever-targets (also usable on pull requests, mode pr); this
+# workflow only adds the GitHub environment, whose secrets CLEVER_TOKEN and
+# CLEVER_SECRET (the same pair as clever.yml) let clever-tools read the activity.
+#
+# Outputs feed clever.yml calls: bo, application (true/false), others (matrix),
+# any (true/false). See the README for a complete caller.
+name: Clever deployment targets
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: "GitHub environment holding the secrets (staging, production)"
+        required: true
+        type: string
+      apps:
+        description: 'JSON list of targets: [{"key","folder","clever_apps":[application keys],"datadog_service"}]'
+        required: true
+        type: string
+      prefix:
+        description: "Prefix of the Clever Cloud application names (as in clever.yml)"
+        required: false
+        default: ""
+        type: string
+      clever_environment:
+        description: "Suffix of the Clever Cloud application names (staging, prod)"
+        required: false
+        default: ""
+        type: string
+      organisation:
+        description: "Clever Cloud organisation ID (orga_...)"
+        required: false
+        default: ""
+        type: string
+      force:
+        description: "Space or comma separated target keys to deploy anyway, or all"
+        required: false
+        default: ""
+        type: string
+      ref:
+        description: "Ref to deploy (workflow_dispatch): only the forced targets, at this ref, without history test"
+        required: false
+        default: ""
+        type: string
+    secrets:
+      CLEVER_TOKEN:
+        required: true
+      CLEVER_SECRET:
+        required: true
+    outputs:
+      bo:
+        description: "true when the back-office target is to deploy"
+        value: ${{ jobs.targets.outputs.bo }}
+      application:
+        description: "true when the application target is to deploy"
+        value: ${{ jobs.targets.outputs.application }}
+      others:
+        description: "Matrix of the other targets to deploy: {include: [{key, folder, apps, datadog_service}]}"
+        value: ${{ jobs.targets.outputs.others }}
+      any:
+        description: "true when at least one target is to deploy"
+        value: ${{ jobs.targets.outputs.any }}
+
+permissions:
+  contents: read
+
+jobs:
+  targets:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 10
+    outputs:
+      bo: ${{ steps.targets.outputs.bo }}
+      application: ${{ steps.targets.outputs.application }}
+      others: ${{ steps.targets.outputs.others }}
+      any: ${{ steps.targets.outputs.any }}
+    steps:
+      # Full history, no file contents: the calculation only needs commits and trees.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Install clever-tools
+        run: npm install --global clever-tools@5.4.0
+
+      - id: targets
+        uses: Supplement-Bacon/.github/.github/actions/clever-targets@v4
+        env:
+          CLEVER_TOKEN: ${{ secrets.CLEVER_TOKEN }}
+          CLEVER_SECRET: ${{ secrets.CLEVER_SECRET }}
+        with:
+          apps: ${{ inputs.apps }}
+          force: ${{ inputs.force }}
+          ref: ${{ inputs.ref }}
+          prefix: ${{ inputs.prefix }}
+          clever_environment: ${{ inputs.clever_environment }}
+          organisation: ${{ inputs.organisation }}

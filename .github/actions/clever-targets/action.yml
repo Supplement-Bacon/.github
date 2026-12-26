@@ -1,0 +1,71 @@
+name: "Clever targets"
+description: "Computes which monorepo apps to deploy to Clever Cloud (those whose inputs changed since the commit each Clever app runs) or to test on a pull request"
+
+inputs:
+  apps:
+    required: true
+    description: 'JSON list of targets: [{"key":"back-office","folder":"apps/back-office","clever_apps":["back-office"],"datadog_service":"..."}]. clever_apps (default: [key]) are the application keys of clever.yml; the Clever name is <prefix>-<key>-<clever_environment>'
+  mode:
+    required: false
+    default: deploy
+    description: "deploy: targets whose Clever applications are behind. pr: apps touched against the merge base"
+  force:
+    required: false
+    default: ""
+    description: "deploy: space/comma separated target keys to deploy anyway, or all"
+  ref:
+    required: false
+    default: ""
+    description: "deploy: when set (the caller checked it out), only the forced targets are deployed, without any history test"
+  prefix:
+    required: false
+    default: ""
+    description: "deploy: Clever application name prefix; empty: clever_apps are full application names"
+  clever_environment:
+    required: false
+    default: ""
+    description: "deploy: Clever application name suffix (staging, prod)"
+  organisation:
+    required: false
+    default: ""
+    description: "deploy: Clever organisation ID; the applications are linked by name inside it before reading their activity"
+  base:
+    required: false
+    default: ""
+    description: "pr: revision to compare with (e.g. origin/main); the merge base with HEAD is used"
+
+outputs:
+  bo:
+    description: "deploy: true when the back-office target is to deploy"
+    value: ${{ steps.targets.outputs.bo }}
+  application:
+    description: "deploy: true when the application target is to deploy"
+    value: ${{ steps.targets.outputs.application }}
+  others:
+    description: 'deploy: matrix {"include":[{key,folder,apps,datadog_service}]} of the other targets to deploy'
+    value: ${{ steps.targets.outputs.others }}
+  any:
+    description: "true when at least one target is selected"
+    value: ${{ steps.targets.outputs.any }}
+  matrix:
+    description: "pr: matrix of the apps to test"
+    value: ${{ steps.targets.outputs.matrix }}
+  core_changed:
+    description: "pr: true when a Composer path repository changed (every app is then selected)"
+    value: ${{ steps.targets.outputs.core_changed }}
+
+runs:
+  using: composite
+  steps:
+    - id: targets
+      shell: bash
+      env:
+        TARGETS_MODE: ${{ inputs.mode }}
+        TARGETS_APPS: ${{ inputs.apps }}
+        TARGETS_FORCE: ${{ inputs.force }}
+        TARGETS_REF: ${{ inputs.ref }}
+        TARGETS_PREFIX: ${{ inputs.prefix }}
+        TARGETS_CLEVER_ENV: ${{ inputs.clever_environment }}
+        TARGETS_ORG: ${{ inputs.organisation }}
+        TARGETS_BASE: ${{ inputs.base }}
+      run: node "$GITHUB_ACTION_PATH/clever-targets.js"

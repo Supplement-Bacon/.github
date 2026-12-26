@@ -55,6 +55,16 @@ on:
         required: false
         default: ""
         type: string
+      synthetics_blocking:
+        description: "A failing Synthetics check turns the synthetics job red (false: it only reports)"
+        required: false
+        default: false
+        type: boolean
+      concurrency_group:
+        description: "Serialise deployments of the repository and environment in the workflow's own group. Set false when the caller runs this workflow several times (matrix) and holds one group itself: a group keeps a single pending job"
+        required: false
+        default: true
+        type: boolean
     secrets:
       CLEVER_TOKEN:
         required: true
@@ -70,8 +80,10 @@ permissions:
 
 # One deployment at a time per repository and environment. Never cancel one in
 # progress: a cancelled push can leave an application between two versions.
+# With concurrency_group: false the caller holds that group (cancel-in-progress:
+# false) and this one is unique to the call, so it never queues behind itself.
 concurrency:
-  group: clever-deploy-${{ github.repository }}-${{ inputs.clever_environment }}
+  group: ${{ inputs.concurrency_group && format('clever-deploy-{0}-{1}', github.repository, inputs.clever_environment) || format('clever-deploy-call-{0}-{1}-{2}-{3}', github.repository, github.run_id, github.run_attempt, inputs.apps) }}
   cancel-in-progress: false
 
 jobs:
@@ -120,8 +132,9 @@ jobs:
     if: inputs.synthetics
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Reports only: a failing check shows on the run, the deployment stays green.
-    continue-on-error: true
+    # Reports only (default): a failing check shows on the run, the deployment
+    # stays green. synthetics_blocking: true makes the failure fail the job.
+    continue-on-error: ${{ !inputs.synthetics_blocking }}
     steps:
       - name: Check the Datadog keys
         id: keys

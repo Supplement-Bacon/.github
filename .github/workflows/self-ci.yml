@@ -38,6 +38,20 @@ jobs:
       - name: Lint every workflow and composite action
         run: ./actionlint -color -verbose
 
+  clever-targets:
+    name: clever-targets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      # Throwaway git repositories and a fake `clever` binary: no credentials.
+      - name: Unit tests of the script
+        run: node --test .github/actions/clever-targets/clever-targets.test.js
+
   codeowners:
     name: codeowners
     # Dogfooding: this is the exact reusable workflow 13 repositories consume.
