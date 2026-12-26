@@ -40,6 +40,16 @@ on:
         required: false
         type: string
         default: ""
+      app_folder:
+        required: false
+        type: string
+        default: "."
+        description: "Folder holding the Laravel app (monorepo: apps/<x>). Default: the repository root"
+      datadog_service:
+        required: false
+        type: string
+        default: ""
+        description: "Datadog service of the test results. Empty: the repository name"
       runner:
         required: false
         type: string
@@ -68,10 +78,12 @@ jobs:
           repositories: ${{ inputs.composer_repositories }}
           coverage: pcov
           pcov_directory: ${{ inputs.pcov_directory }}
+          working-directory: ${{ inputs.app_folder }}
           extra_owner: ${{ inputs.extra_owner }}
           extra_repositories: ${{ inputs.extra_repositories }}
 
       - name: Setup Laravel environment
+        working-directory: ${{ inputs.app_folder }}
         run: |
           if [ "${{ inputs.package }}" = "true" ]; then
             # Package (Testbench) : un .env vide suffit — évite les warnings Dotenv par test
@@ -82,6 +94,7 @@ jobs:
           fi
 
       - name: Run tests with coverage
+        working-directory: ${{ inputs.app_folder }}
         run: |
           set -o pipefail
           # An array, not a string: these are several CLI flags and must reach
@@ -102,12 +115,28 @@ jobs:
             php artisan test "${COVERAGE_ARGS[@]}" --coverage-clover=coverage.xml --log-junit=junit.xml
           fi
 
+      # One artifact per app, so several apps of a monorepo can each upload
+      # theirs: coverage-pr at the repository root (unchanged), else
+      # coverage-pr-<folder with / replaced by ->. datadog-coverage.yml computes
+      # the same name from its own app_folder.
+      - name: Name the coverage artifact
+        id: artifact
+        if: always()
+        env:
+          APP_FOLDER: ${{ inputs.app_folder }}
+        run: |
+          if [ "$APP_FOLDER" = "." ]; then
+            echo "name=coverage-pr" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=coverage-pr-${APP_FOLDER//\//-}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-pr
-          path: coverage.xml
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ inputs.app_folder }}/coverage.xml
           retention-days: 1
 
       # Datadog Test Optimization has no native PHP library: it ingests the
@@ -122,7 +151,7 @@ jobs:
         run: echo "enabled=${{ secrets.DD_API_KEY != '' }}" >> "$GITHUB_OUTPUT"
 
       - name: Upload test results to Datadog
-        if: always() && steps.datadog.outputs.enabled == 'true' && hashFiles('junit.xml') != ''
+        if: always() && steps.datadog.outputs.enabled == 'true' && hashFiles(format('{0}/junit.xml', inputs.app_folder)) != ''
         continue-on-error: true
         uses: DataDog/junit-upload-github-action@cdbf0b0acda1005e45c4a11d445bf3dde78e796f # v4.1.0
         env:
@@ -133,7 +162,7 @@ jobs:
         with:
           api_key: ${{ secrets.DD_API_KEY }}
           site: datadoghq.eu
-          files: junit.xml
+          files: ${{ inputs.app_folder }}/junit.xml
           auto-discovery: "false"
-          service: ${{ github.event.repository.name }}
+          service: ${{ inputs.datadog_service || github.event.repository.name }}
           env: ci

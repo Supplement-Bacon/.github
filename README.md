@@ -130,6 +130,7 @@ Automatically formats PHP code with [Laravel Pint](https://laravel.com/docs/pint
 | `extra_owner`           | `string` | ❌       | `""`    | Optional second owner (organization/user) for additional private repos |
 | `extra_repositories`    | `string` | ❌       | `""`    | Newline-separated repositories for `extra_owner`                       |
 | `fix`                   | `boolean`| ❌       | `true`  | On a pull request, fix and commit (`true`) or only check (`false`)     |
+| `app_folder`            | `string` | ❌       | `.`     | Folder of the Laravel app (monorepo: `apps/<x>`); default the repository root |
 
 - Uses the **Setup PHP And Dependencies** composite action to install PHP & Composer.
 - On a **pull request**: runs Pint in fix mode and automatically commits formatting fixes via `stefanzweifel/git-auto-commit-action`. With `fix: false`, it only checks. A commit pushed with `GITHUB_TOKEN` starts no workflow, so on a branch with required checks the fixed head never gets them; pull requests that merge on their own (a delivery agent's, with auto-merge) pass `fix: false`.
@@ -149,6 +150,8 @@ Inputs:
 - `run-phpunit-coverage` (`boolean`, optional) — **Deprecated, no effect.** The base-branch coverage job it toggled was removed.
 - `extra_owner` (`string`, optional, default: `""`) — Optional second owner (organization/user) for additional private repos.
 - `extra_repositories` (`string`, optional, default: `""`) — Newline-separated repositories for `extra_owner`.
+- `app_folder` (`string`, optional, default: `.`) — Folder holding the Laravel app (monorepo: `apps/<x>`): Composer, `.env`, tests and reports run there. The coverage artifact is then named `coverage-pr-<folder with / replaced by ->` (`coverage-pr` at the root), so several apps can each upload theirs.
+- `datadog_service` (`string`, optional, default: `""`) — Datadog service of the uploaded test results; empty uses the repository name.
 - `runner` (`string`, optional, default: `""`) — Runner label of the test job; empty reads `CI_RUNNER_LARGE`, then `CI_RUNNER`, then `ubuntu-latest`.
 
 **Jobs:**
@@ -182,6 +185,7 @@ PR Gates, so the workflow only uploads.
 | ------- | -------- | -------- | -------------- | ----------------------------------------------------- |
 | `site`  | `string` | ❌       | `datadoghq.eu` | Datadog site the organization lives on                |
 | `flags` | `string` | ❌       | `""`           | Comma-separated flags to group reports                |
+| `app_folder` | `string` | ❌  | `.`            | Monorepo: the `app_folder` given to `phpunit.yml`, to download that app's report |
 
 - Run it on pushes to `dev` / `main` too: patch coverage is measured against the
   coverage Datadog received for the base branch.
@@ -213,10 +217,337 @@ request comment.
 | `composer_repositories` | `string` | ❌       | `""`    | Newline-separated private repositories needed during Composer install  |
 | `extra_owner`           | `string` | ❌       | `""`    | Optional second owner (organization/user) for additional private repos |
 | `extra_repositories`    | `string` | ❌       | `""`    | Newline-separated repositories for `extra_owner`                       |
+| `app_folder`            | `string` | ❌       | `.`     | Folder of the Laravel app (monorepo); the PR comment is then one per folder |
 
 The underlying command exits non-zero as soon as a model has no factory, which
 is exactly when the report is worth posting, so the job captures the output
 rather than failing on it.
+
+### Deploy (Clever Cloud)
+
+> `.github/workflows/clever.yml`
+
+Pushes the checked-out commit to one or more Clever Cloud applications named
+`<prefix>-<app>-<clever_environment>`, one after the other in the order of `apps`
+(the job stops at the first failure), then runs the Datadog Synthetics checks
+tagged `suite:cutover` for the environment. Secrets: `CLEVER_TOKEN`,
+`CLEVER_SECRET` (required), `DD_API_KEY`, `DD_CI_SYNTHETICS_APP_KEY` (optional).
+
+| Input                 | Type      | Required | Default | Description                                                                 |
+| --------------------- | --------- | -------- | ------- | --------------------------------------------------------------------------- |
+| `environment`         | `string`  | ✅       | —       | GitHub environment holding the secrets (`staging`, `production`)            |
+| `clever_environment`  | `string`  | ✅       | —       | Suffix of the application names (`staging`, `prod`)                         |
+| `apps`                | `string`  | ✅       | —       | Space-separated application keys, deployed in this order                    |
+| `prefix`              | `string`  | ✅       | —       | Prefix of the application names                                             |
+| `organisation`        | `string`  | ✅       | —       | Clever Cloud organisation ID (`orga_...`)                                   |
+| `synthetics`          | `boolean` | ❌       | `true`  | Run the Synthetics checks after the deployment                              |
+| `synthetics_services` | `string`  | ❌       | `""`    | Space-separated Datadog services: one run per service, filtered by `tag:service:<service>`. Empty: one run, no service filter |
+| `synthetics_blocking` | `boolean` | ❌       | `false` | A failing check turns the `synthetics` job red |
+| `ref`                 | `string`  | ❌       | `""`    | Ref (branch, tag, SHA) to check out and deploy. Empty: the commit of the triggering event, as before |
+| `concurrency_group`   | `boolean` | ❌       | `true`  | Use the workflow's own `clever-deploy-<repo>-<env>` group; `false` when the caller holds the group |
+
+`synthetics_blocking` (`boolean`, default `false`): with `true`, a failing Synthetics check
+turns the `synthetics` job red; by default it only reports (`continue-on-error`).
+`ref` (`string`, default empty): the ref `clever.yml` checks out and deploys. A caller that deploys
+a given ref (manual run) passes the same `ref` to `clever-targets.yml` and to every `clever.yml`
+call, with `force`; empty, the event's commit is deployed, as before.
+`concurrency_group` (`boolean`, default `true`): the workflow serialises deployments of the
+repository and environment in the group `clever-deploy-<repo>-<env>`. A caller that runs it
+several times (a matrix) must pass `false` and hold one group itself, because a group keeps a
+single pending job and the matrix would cancel itself; the workflow then uses a group unique to
+the call. Both defaults are the previous behaviour.
+
+#### Monorepo: deploy only the apps that changed
+
+Every Clever application keeps its own `CC_APP_FOLDER` (e.g. `apps/back-office`, set by
+OpenTofu), which makes Clever build only that folder; `clever.yml` does not need to know it.
+Three pieces work together:
+
+- **`clever-targets.yml`** (reusable workflow, below) tells which targets to deploy.
+- **`clever.yml`** deploys one target (its `apps`, in order, on the same commit).
+- **`clever-targets` action** (`.github/actions/clever-targets`, `mode: pr`) tells which apps a
+  pull request touches, to test only those.
+
+The calculation is a composite action rather than only a workflow because the pull request side
+needs it too, without secrets or a GitHub environment; the workflow adds the environment, which
+the deployment side needs for `CLEVER_TOKEN` / `CLEVER_SECRET`.
+
+#### Deployment targets
+
+> `.github/workflows/clever-targets.yml`
+
+| Input                | Type     | Required | Default | Description                                                                 |
+| -------------------- | -------- | -------- | ------- | --------------------------------------------------------------------------- |
+| `environment`        | `string` | ✅       | —       | GitHub environment holding `CLEVER_TOKEN` / `CLEVER_SECRET`                 |
+| `apps`               | `string` | ✅       | —       | JSON list of targets `{ key, folder, clever_apps, datadog_service }`        |
+| `prefix`             | `string` | ❌       | `""`    | Clever application name prefix, as in `clever.yml`                          |
+| `clever_environment` | `string` | ❌       | `""`    | Clever application name suffix (`staging`, `prod`)                          |
+| `organisation`       | `string` | ❌       | `""`    | Organisation ID: the applications are linked by name inside it              |
+| `force`              | `string` | ❌       | `""`    | Target keys to deploy anyway (space or comma separated), or `all`; an unknown key fails and lists the valid ones |
+| `ref`                | `string` | ❌       | `""`    | Ref to deploy: only the forced targets, at that ref, no history test; **requires `force`** (fails otherwise) |
+| `targets_environment`| `string` | ❌       | `""`    | GitHub environment of the `targets` job only; empty: `environment` |
+| `first_key`          | `string` | ❌       | `back-office` | Key of the target reported by the output `bo` |
+| `last_key`           | `string` | ❌       | `application` | Key of the target reported by the output `application` |
+
+`clever_apps` lists the application **keys** of `clever.yml` (default: the target's key); the
+Clever name is `<prefix>-<key>-<clever_environment>`, so a webhook API and its worker are one
+target: `"clever_apps": ["webhook-api", "webhook-worker"]`. Without `prefix`, they are full names.
+
+Outputs: `bo` and `application` (`'true'`/`'false'`: the targets whose key is `first_key` and
+`last_key`, by default `back-office` and `application`), `others` (matrix `{"include":[{key, folder, apps, datadog_service}]}` of the other
+selected targets, `apps` being the space-separated keys to give `clever.yml`), `any`. A table
+target → deployed or not → reason goes to the job summary.
+
+A target is deployed when one of its Clever applications:
+
+- has no deployed commit, or `clever activity` fails;
+- runs a commit that is not an ancestor of `HEAD` (`git merge-base --is-ancestor` returns
+  anything but 0; 128 is a commit this history does not know, the first deployment after an import);
+- has inputs changed between that commit and `HEAD`;
+- or the target is in `force`.
+
+The deployed commit is the latest event of `clever activity --show-all --format json` with
+`state == "OK"`, `action == "DEPLOY"` and a commit. The nightly stop (an `UNDEPLOY`, no commit) is
+therefore ignored and the wake-up redeploys the same commit. The inputs of a target are
+`<folder>/**` plus the Composer `type: path` repositories of `<folder>/composer.json`, followed
+transitively. What never counts: `.github/**`; anything under a `tests/` folder; `<entry>/docs/**`
+(the `docs/` folder at the root of the app or of a path repository, so a `public/docs/` the app
+serves stays an input); `*.md` files, except under a `resources/` or `public/` folder (Markdown
+pages the app renders or serves). A single-app repository (`folder: "."`) takes the whole
+repository as input, with the same exclusions. A path repository outside the repository (a
+`url` going above its root) cannot be tracked and widens the input to the whole repository.
+
+The history is read from a partial clone (`filter: blob:none`, no credentials after checkout):
+the diff runs with `--no-renames`, since rename detection would need to download blobs.
+
+**Environment of the `targets` job.** The job declares a GitHub environment to get
+`CLEVER_TOKEN` and `CLEVER_SECRET`. With a protected production environment (required
+reviewers), `targets` would ask for approval, then each deployment again. Recommended: pass
+`targets_environment` with a dedicated environment without protection rules that holds the same
+two secrets, and keep `environment: production` for the deployments (`clever.yml`) only. The
+job only reads the Clever activity.
+
+#### Example: monorepo deployment pipeline
+
+```yaml
+name: Pipeline
+on:
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Target keys to deploy anyway, or all"
+        default: ""
+      ref:
+        description: "Ref to deploy (needs force; forced targets only)"
+        default: ""
+
+# One deployment pipeline per environment, never cancelled: clever.yml is called
+# with concurrency_group: false, this group replaces its own.
+concurrency:
+  group: pipeline-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  targets:
+    uses: Supplement-Bacon/.github/.github/workflows/clever-targets.yml@v4
+    secrets: inherit
+    with:
+      environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      # Unprotected environment holding CLEVER_TOKEN and CLEVER_SECRET (read-only job).
+      targets_environment: ${{ github.ref_name == 'main' && 'production-targets' || 'staging' }}
+      clever_environment: ${{ github.ref_name == 'main' && 'prod' || 'staging' }}
+      prefix: plethore-ps
+      organisation: ${{ vars.CLEVER_ORGANISATION_ID }}
+      # Repository variable, e.g.
+      # [{"key":"back-office","folder":"apps/back-office","datadog_service":"plethore-back-office-api"},
+      #  {"key":"webhook","folder":"apps/webhook","clever_apps":["webhook-api","webhook-worker"],"datadog_service":"plethore-webhook-api"},
+      #  {"key":"application","folder":"apps/application","datadog_service":"plethore-application-api"}]
+      apps: ${{ vars.DEPLOY_TARGETS }}
+      force: ${{ inputs.force }}
+      ref: ${{ inputs.ref }}
+
+  # The back office first, then the others two at a time, then the mobile API.
+  bo:
+    needs: targets
+    if: needs.targets.outputs.bo == 'true'
+    uses: Supplement-Bacon/.github/.github/workflows/clever.yml@v4
+    secrets: inherit
+    with:
+      environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      clever_environment: ${{ github.ref_name == 'main' && 'prod' || 'staging' }}
+      prefix: plethore-ps
+      organisation: ${{ vars.CLEVER_ORGANISATION_ID }}
+      apps: back-office
+      ref: ${{ inputs.ref }}
+      concurrency_group: false
+      synthetics_services: plethore-back-office-api
+      synthetics_blocking: ${{ github.ref_name != 'main' }}
+
+  others:
+    needs: [targets, bo]
+    # Empty list: no matrix, the job is skipped.
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.targets.outputs.others).include[0] != null }}
+    strategy:
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.targets.outputs.others) }}
+    uses: Supplement-Bacon/.github/.github/workflows/clever.yml@v4
+    secrets: inherit
+    with:
+      environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      clever_environment: ${{ github.ref_name == 'main' && 'prod' || 'staging' }}
+      prefix: plethore-ps
+      organisation: ${{ vars.CLEVER_ORGANISATION_ID }}
+      apps: ${{ matrix.apps }}
+      ref: ${{ inputs.ref }}
+      concurrency_group: false
+      synthetics_services: ${{ matrix.datadog_service }}
+      synthetics_blocking: ${{ github.ref_name != 'main' }}
+
+  application:
+    needs: [targets, bo, others]
+    if: ${{ !cancelled() && !failure() && needs.targets.outputs.application == 'true' }}
+    uses: Supplement-Bacon/.github/.github/workflows/clever.yml@v4
+    secrets: inherit
+    with:
+      environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      clever_environment: ${{ github.ref_name == 'main' && 'prod' || 'staging' }}
+      prefix: plethore-ps
+      organisation: ${{ vars.CLEVER_ORGANISATION_ID }}
+      apps: application
+      ref: ${{ inputs.ref }}
+      concurrency_group: false
+      synthetics_services: plethore-application-api
+      synthetics_blocking: ${{ github.ref_name != 'main' }}
+
+  # Production only, once every deployment is done and none failed or was cancelled.
+  # released.yml is the repository's own workflow (release notes, issue labels).
+  released:
+    needs: [targets, bo, others, application]
+    if: ${{ github.ref_name == 'main' && !cancelled() && !failure() && needs.targets.outputs.any == 'true' }}
+    uses: ./.github/workflows/released.yml
+    secrets: inherit
+    with:
+      sha: ${{ github.sha }}
+```
+
+#### Example: pull request CI
+
+Only the apps touched against the merge base are linted and tested, all of them when a Composer
+path repository (the core) changed, which also checks that each app's `composer.lock` does not
+drift. There is no `on.paths`: the two aggregating jobs always run and report the exact names the
+organisation's required checks wait for.
+
+```yaml
+name: CI
+on:
+  pull_request:
+
+permissions:
+  contents: write
+  actions: write
+  pull-requests: write
+
+jobs:
+  targets:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.t.outputs.matrix }}
+      any: ${{ steps.t.outputs.any }}
+      core_changed: ${{ steps.t.outputs.core_changed }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: t
+        uses: Supplement-Bacon/.github/.github/actions/clever-targets@v4
+        with:
+          mode: pr
+          apps: ${{ vars.DEPLOY_TARGETS }}
+          base: origin/${{ github.base_ref }}
+
+  lint-apps:
+    needs: targets
+    if: needs.targets.outputs.any == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
+    uses: Supplement-Bacon/.github/.github/workflows/laravel-pint.yml@v4
+    secrets: inherit
+    with:
+      app_folder: ${{ matrix.folder }}
+      fix: false # test mode: a fix commit pushed by GITHUB_TOKEN starts no workflow
+      composer_repositories: |
+        plethore-core
+
+  test-apps:
+    needs: [targets, lint-apps]
+    if: ${{ !cancelled() && needs.targets.outputs.any == 'true' && needs.lint-apps.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
+    uses: Supplement-Bacon/.github/.github/workflows/phpunit.yml@v4
+    secrets: inherit
+    with:
+      app_folder: ${{ matrix.folder }}
+      datadog_service: ${{ matrix.datadog_service }}
+
+  # When the core changed, every app must still resolve against it.
+  lock-drift:
+    needs: targets
+    if: needs.targets.outputs.core_changed == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: Supplement-Bacon/.github/.github/actions/setup-php-and-dependencies@v4
+        with:
+          app_id: ${{ secrets.BACKEND_CI_DEPENDENCIES_APP_ID }}
+          private_key: ${{ secrets.BACKEND_CI_DEPENDENCIES_APP_PRIVATE_KEY }}
+          repositories: plethore-core
+          working-directory: ${{ matrix.folder }}
+      - name: composer.lock must not drift
+        working-directory: ${{ matrix.folder }}
+        run: |
+          composer update supplement-bacon/table-booking-core --no-install --no-interaction
+          git diff --exit-code composer.lock
+
+  # Ordinary jobs named exactly like the required checks: always run, red when a
+  # leg failed or was cancelled, green when no app was touched (legs skipped).
+  lint:
+    name: lint / laravel-pint
+    needs: [targets, lint-apps]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ needs.targets.result }} ${{ needs.lint-apps.result }}
+        run: |
+          case " $RESULTS " in *" failure "*|*" cancelled "*) echo "::error::$RESULTS"; exit 1 ;; esac
+
+  test:
+    name: test / phpunit
+    needs: [targets, test-apps, lock-drift]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ needs.targets.result }} ${{ needs.test-apps.result }} ${{ needs.lock-drift.result }}
+        run: |
+          case " $RESULTS " in *" failure "*|*" cancelled "*) echo "::error::$RESULTS"; exit 1 ;; esac
+```
+
+Every input added here (`app_folder`, `datadog_service`, `synthetics_services`,
+`synthetics_blocking`, `concurrency_group`, `working-directory`, the targets workflow and
+action) is optional or new, and its default is the previous behaviour: existing callers are
+unaffected and no major version is needed.
 
 ### Deploy (Forge)
 
@@ -386,6 +717,7 @@ All-in-one action that sets up a complete PHP environment.
 | `coverage`           | ❌       | `none`                              | Coverage driver: `none`, `pcov`, or `xdebug`      |
 | `extra_owner`        | ❌       | `""`                                | Optional second owner (organization/user)         |
 | `extra_repositories` | ❌       | `""`                                | Newline-separated repositories for `extra_owner`  |
+| `working-directory`  | ❌       | `.`                                 | Folder holding `composer.json` (monorepo app); `composer install` and the cache key use it |
 
 **Steps performed:**
 

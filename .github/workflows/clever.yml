@@ -14,7 +14,10 @@
 #
 # After the deployment, the Datadog Synthetics checks tagged suite:cutover for
 # that environment run once (plethore-infra, envs/paris-society/datadog). The
-# job never fails the pipeline: it reports. It is skipped when DD_API_KEY or
+# job never fails the pipeline: it reports. With `synthetics_services` it runs
+# once per Datadog service, adding the tag service:<service> to the search: a
+# monorepo that deploys several applications reports each one's checks apart.
+# It is skipped when DD_API_KEY or
 # DD_CI_SYNTHETICS_APP_KEY (application key limited to synthetics_read and
 # synthetics_write) is not available to the repository.
 name: Deploy to Clever Cloud
@@ -47,6 +50,26 @@ on:
         required: false
         default: true
         type: boolean
+      synthetics_services:
+        description: "Space-separated Datadog services (monorepo): the checks run once per service, filtered by the tag service:<service>. Empty: one run, every check of the environment"
+        required: false
+        default: ""
+        type: string
+      ref:
+        description: "Ref (branch, tag or SHA) to deploy. Empty: the commit of the triggering event, as before"
+        required: false
+        default: ""
+        type: string
+      synthetics_blocking:
+        description: "A failing Synthetics check turns the synthetics job red (false: it only reports)"
+        required: false
+        default: false
+        type: boolean
+      concurrency_group:
+        description: "Serialise deployments of the repository and environment in the workflow's own group. Set false when the caller runs this workflow several times (matrix) and holds one group itself: a group keeps a single pending job"
+        required: false
+        default: true
+        type: boolean
     secrets:
       CLEVER_TOKEN:
         required: true
@@ -62,8 +85,10 @@ permissions:
 
 # One deployment at a time per repository and environment. Never cancel one in
 # progress: a cancelled push can leave an application between two versions.
+# With concurrency_group: false the caller holds that group (cancel-in-progress:
+# false) and this one is unique to the call, so it never queues behind itself.
 concurrency:
-  group: clever-deploy-${{ github.repository }}-${{ inputs.clever_environment }}
+  group: ${{ inputs.concurrency_group && format('clever-deploy-{0}-{1}', github.repository, inputs.clever_environment) || format('clever-deploy-call-{0}-{1}-{2}-{3}', github.repository, github.run_id, github.run_attempt, inputs.apps) }}
   cancel-in-progress: false
 
 jobs:
@@ -75,6 +100,7 @@ jobs:
       # Full history: Clever Cloud refuses pushes from a shallow clone.
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
 
       - uses: actions/setup-node@v6
@@ -112,8 +138,9 @@ jobs:
     if: inputs.synthetics
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Reports only: a failing check shows on the run, the deployment stays green.
-    continue-on-error: true
+    # Reports only (default): a failing check shows on the run, the deployment
+    # stays green. synthetics_blocking: true makes the failure fail the job.
+    continue-on-error: ${{ !inputs.synthetics_blocking }}
     steps:
       - name: Check the Datadog keys
         id: keys
@@ -131,4 +158,18 @@ jobs:
           DATADOG_APP_KEY: ${{ secrets.DD_CI_SYNTHETICS_APP_KEY }}
           DATADOG_SITE: datadoghq.eu
           SEARCH: "tag:suite:cutover env:${{ inputs.clever_environment }}"
-        run: npx --yes @datadog/datadog-ci@5.26.1 synthetics run-tests --search "$SEARCH"
+          SERVICES: ${{ inputs.synthetics_services }}
+        run: |
+          set -uo pipefail
+          run() { npx --yes @datadog/datadog-ci@5.26.1 synthetics run-tests --search "$1"; }
+          if [ -z "$SERVICES" ]; then
+            run "$SEARCH"
+            exit $?
+          fi
+          failed=0
+          for service in $SERVICES; do
+            echo "::group::$service"
+            run "$SEARCH tag:service:$service" || failed=1
+            echo "::endgroup::"
+          done
+          exit $failed

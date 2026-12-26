@@ -23,6 +23,11 @@ on:
         required: false
         type: boolean
         default: true
+      app_folder:
+        required: false
+        type: string
+        default: "."
+        description: "Folder holding the Laravel app (monorepo: apps/<x>). Default: the repository root"
       runner:
         required: false
         type: string
@@ -49,13 +54,16 @@ jobs:
           repositories: ${{ inputs.composer_repositories }}
           extra_owner: ${{ inputs.extra_owner }}
           extra_repositories: ${{ inputs.extra_repositories }}
+          working-directory: ${{ inputs.app_folder }}
 
       - name: Run Laravel Pint (fix)
         if: github.event_name == 'pull_request' && inputs.fix
+        working-directory: ${{ inputs.app_folder }}
         run: ./vendor/bin/pint
 
       - name: Run Laravel Pint (check only)
         if: github.event_name != 'pull_request' || !inputs.fix
+        working-directory: ${{ inputs.app_folder }}
         run: ./vendor/bin/pint --test
 
       - name: Commit changes

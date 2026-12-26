@@ -22,6 +22,11 @@ on:
         type: string
         default: ""
         description: "Comma-separated flags to group reports (e.g. type:unit-tests)"
+      app_folder:
+        required: false
+        type: string
+        default: "."
+        description: "Folder of the app whose coverage to upload, as given to phpunit.yml. Default: the repository root"
       runner:
         required: false
         type: string
@@ -44,10 +49,22 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
+      # Same naming as phpunit.yml.
+      - name: Name the coverage artifact
+        id: artifact
+        env:
+          APP_FOLDER: ${{ inputs.app_folder }}
+        run: |
+          if [ "$APP_FOLDER" = "." ]; then
+            echo "name=coverage-pr" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=coverage-pr-${APP_FOLDER//\//-}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Download coverage report
         uses: actions/download-artifact@v7
         with:
-          name: coverage-pr
+          name: ${{ steps.artifact.outputs.name }}
           path: .
 
       - name: Check for the Datadog key
