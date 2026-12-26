@@ -14,6 +14,11 @@ on:
         required: false
         type: string
         default: ""
+      app_folder:
+        required: false
+        type: string
+        default: "."
+        description: "Folder holding the Laravel app (monorepo: apps/<x>). Default: the repository root"
       runner:
         required: false
         type: string
@@ -42,6 +47,7 @@ jobs:
           repositories: ${{ inputs.composer_repositories }}
           extra_owner: ${{ inputs.extra_owner }}
           extra_repositories: ${{ inputs.extra_repositories }}
+          working-directory: ${{ inputs.app_folder }}
 
       # The command exits non-zero as soon as a model has no factory, which is
       # exactly when the report is worth posting. Kept in its own step so the
@@ -50,10 +56,12 @@ jobs:
       - name: Run Factory Coverage command
         id: factory_coverage_run
         continue-on-error: true
+        working-directory: ${{ inputs.app_folder }}
         run: php vendor/bin/testbench model:factory-coverage --markdown > factory-coverage.txt
 
       - name: Expose coverage report
         id: factory_coverage
+        working-directory: ${{ inputs.app_folder }}
         run: |
           if [ ! -s factory-coverage.txt ]; then
             echo "⚠️ The factory coverage command produced no output (outcome: ${{ steps.factory_coverage_run.outcome }}). See the job logs." > factory-coverage.txt
@@ -70,7 +78,8 @@ jobs:
         uses: thollander/actions-comment-pull-request@v3
         with:
           mode: upsert
-          comment-tag: "model-factory-coverage"
+          # One comment per app in a monorepo; unchanged at the repository root.
+          comment-tag: ${{ inputs.app_folder == '.' && 'model-factory-coverage' || format('model-factory-coverage-{0}', inputs.app_folder) }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           message: |
             ## 🧪 Model / Factory Coverage

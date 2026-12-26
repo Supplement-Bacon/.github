@@ -130,6 +130,7 @@ Automatically formats PHP code with [Laravel Pint](https://laravel.com/docs/pint
 | `extra_owner`           | `string` | ❌       | `""`    | Optional second owner (organization/user) for additional private repos |
 | `extra_repositories`    | `string` | ❌       | `""`    | Newline-separated repositories for `extra_owner`                       |
 | `fix`                   | `boolean`| ❌       | `true`  | On a pull request, fix and commit (`true`) or only check (`false`)     |
+| `app_folder`            | `string` | ❌       | `.`     | Folder of the Laravel app (monorepo: `apps/<x>`); default the repository root |
 
 - Uses the **Setup PHP And Dependencies** composite action to install PHP & Composer.
 - On a **pull request**: runs Pint in fix mode and automatically commits formatting fixes via `stefanzweifel/git-auto-commit-action`. With `fix: false`, it only checks. A commit pushed with `GITHUB_TOKEN` starts no workflow, so on a branch with required checks the fixed head never gets them; pull requests that merge on their own (a delivery agent's, with auto-merge) pass `fix: false`.
@@ -149,6 +150,8 @@ Inputs:
 - `run-phpunit-coverage` (`boolean`, optional) — **Deprecated, no effect.** The base-branch coverage job it toggled was removed.
 - `extra_owner` (`string`, optional, default: `""`) — Optional second owner (organization/user) for additional private repos.
 - `extra_repositories` (`string`, optional, default: `""`) — Newline-separated repositories for `extra_owner`.
+- `app_folder` (`string`, optional, default: `.`) — Folder holding the Laravel app (monorepo: `apps/<x>`): Composer, `.env`, tests and reports run there. The coverage artifact is then named `coverage-pr-<folder with / replaced by ->` (`coverage-pr` at the root), so several apps can each upload theirs.
+- `datadog_service` (`string`, optional, default: `""`) — Datadog service of the uploaded test results; empty uses the repository name.
 - `runner` (`string`, optional, default: `""`) — Runner label of the test job; empty reads `CI_RUNNER_LARGE`, then `CI_RUNNER`, then `ubuntu-latest`.
 
 **Jobs:**
@@ -182,6 +185,7 @@ PR Gates, so the workflow only uploads.
 | ------- | -------- | -------- | -------------- | ----------------------------------------------------- |
 | `site`  | `string` | ❌       | `datadoghq.eu` | Datadog site the organization lives on                |
 | `flags` | `string` | ❌       | `""`           | Comma-separated flags to group reports                |
+| `app_folder` | `string` | ❌  | `.`            | Monorepo: the `app_folder` given to `phpunit.yml`, to download that app's report |
 
 - Run it on pushes to `dev` / `main` too: patch coverage is measured against the
   coverage Datadog received for the base branch.
@@ -213,10 +217,85 @@ request comment.
 | `composer_repositories` | `string` | ❌       | `""`    | Newline-separated private repositories needed during Composer install  |
 | `extra_owner`           | `string` | ❌       | `""`    | Optional second owner (organization/user) for additional private repos |
 | `extra_repositories`    | `string` | ❌       | `""`    | Newline-separated repositories for `extra_owner`                       |
+| `app_folder`            | `string` | ❌       | `.`     | Folder of the Laravel app (monorepo); the PR comment is then one per folder |
 
 The underlying command exits non-zero as soon as a model has no factory, which
 is exactly when the report is worth posting, so the job captures the output
 rather than failing on it.
+
+### Deploy (Clever Cloud)
+
+> `.github/workflows/clever.yml`
+
+Pushes the checked-out commit to one or more Clever Cloud applications named
+`<prefix>-<app>-<clever_environment>`, one after the other in the order of `apps`
+(the job stops at the first failure), then runs the Datadog Synthetics checks
+tagged `suite:cutover` for the environment. Secrets: `CLEVER_TOKEN`,
+`CLEVER_SECRET` (required), `DD_API_KEY`, `DD_CI_SYNTHETICS_APP_KEY` (optional).
+
+| Input                 | Type      | Required | Default | Description                                                                 |
+| --------------------- | --------- | -------- | ------- | --------------------------------------------------------------------------- |
+| `environment`         | `string`  | ✅       | —       | GitHub environment holding the secrets (`staging`, `production`)            |
+| `clever_environment`  | `string`  | ✅       | —       | Suffix of the application names (`staging`, `prod`)                         |
+| `apps`                | `string`  | ✅       | —       | Space-separated application keys, deployed in this order                    |
+| `prefix`              | `string`  | ✅       | —       | Prefix of the application names                                             |
+| `organisation`        | `string`  | ✅       | —       | Clever Cloud organisation ID (`orga_...`)                                   |
+| `synthetics`          | `boolean` | ❌       | `true`  | Run the Synthetics checks after the deployment                              |
+| `synthetics_services` | `string`  | ❌       | `""`    | Space-separated Datadog services: one run per service, filtered by `tag:service:<service>`. Empty: one run, no service filter |
+
+**Monorepo.** Every application receives the same commit. Each Clever application
+keeps its own `CC_APP_FOLDER` (e.g. `apps/back-office`, set by OpenTofu), which makes
+Clever build only that folder; the workflow does not need to know it. List the
+applications in `apps`, the back office first:
+
+```yaml
+lint:
+  strategy:
+    matrix:
+      app: [back-office, webapp, application]
+  uses: Supplement-Bacon/.github/.github/workflows/laravel-pint.yml@v4
+  secrets: inherit
+  with:
+    app_folder: apps/${{ matrix.app }}
+    composer_repositories: |
+      plethore-core
+
+test:
+  needs: lint
+  strategy:
+    matrix:
+      app: [back-office, webapp, application]
+  uses: Supplement-Bacon/.github/.github/workflows/phpunit.yml@v4
+  secrets: inherit
+  with:
+    app_folder: apps/${{ matrix.app }}
+    datadog_service: plethore-${{ matrix.app }}-api
+
+coverage:
+  needs: test
+  strategy:
+    matrix:
+      app: [back-office, webapp, application]
+  uses: Supplement-Bacon/.github/.github/workflows/datadog-coverage.yml@v4
+  secrets: inherit
+  with:
+    app_folder: apps/${{ matrix.app }}
+
+clever:
+  needs: test
+  uses: Supplement-Bacon/.github/.github/workflows/clever.yml@v4
+  secrets: inherit
+  with:
+    environment: production
+    clever_environment: prod
+    prefix: plethore-ps
+    organisation: ${{ vars.CLEVER_ORGANISATION_ID }}
+    apps: back-office webapp application
+    synthetics_services: plethore-back-office-api plethore-webapp-api plethore-application-api
+```
+
+Every new input is optional and its default keeps the previous behaviour, so
+existing callers are unaffected and no major version is needed.
 
 ### Deploy (Forge)
 
@@ -386,6 +465,7 @@ All-in-one action that sets up a complete PHP environment.
 | `coverage`           | ❌       | `none`                              | Coverage driver: `none`, `pcov`, or `xdebug`      |
 | `extra_owner`        | ❌       | `""`                                | Optional second owner (organization/user)         |
 | `extra_repositories` | ❌       | `""`                                | Newline-separated repositories for `extra_owner`  |
+| `working-directory`  | ❌       | `.`                                 | Folder holding `composer.json` (monorepo app); `composer install` and the cache key use it |
 
 **Steps performed:**
 

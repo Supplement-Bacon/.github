@@ -31,6 +31,10 @@ inputs:
     required: false
     default: "app"
     description: "Directory pcov should instrument when coverage is pcov (e.g. src for packages)"
+  working-directory:
+    required: false
+    default: "."
+    description: "Folder holding composer.json (monorepo app, e.g. apps/back-office). Default: the repository root"
   extra_owner:
     required: false
     description: "Optional extra owner (organization or user) for additional private repositories"
@@ -68,13 +72,15 @@ runs:
         php-version: ${{ inputs.php-version }}
         extensions: ${{ inputs.extensions }}
         coverage: ${{ inputs.coverage }}
-        ini-values: ${{ inputs.coverage == 'pcov' && format('pcov.directory={0}', inputs.pcov_directory) || '' }}
+        # Absolute when the app is a subfolder: pcov resolves a relative path
+        # against the process working directory, which is not always the app's.
+        ini-values: ${{ inputs.coverage == 'pcov' && (inputs.working-directory == '.' && format('pcov.directory={0}', inputs.pcov_directory) || format('pcov.directory={0}/{1}/{2}', github.workspace, inputs.working-directory, inputs.pcov_directory)) || '' }}
 
     - name: Cache Composer dependencies
       uses: actions/cache@v5
       with:
         path: ~/.cache/composer
-        key: ${{ runner.os }}-composer-${{ hashFiles('composer.lock') }}
+        key: ${{ runner.os }}-composer-${{ hashFiles(format('{0}/composer.lock', inputs.working-directory)) }}
         restore-keys: |
           ${{ runner.os }}-composer-
 
@@ -90,4 +96,5 @@ runs:
 
     - name: Install Composer dependencies
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       run: composer install --prefer-dist --no-interaction --no-progress --optimize-autoloader

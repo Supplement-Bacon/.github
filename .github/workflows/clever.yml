@@ -14,7 +14,10 @@
 #
 # After the deployment, the Datadog Synthetics checks tagged suite:cutover for
 # that environment run once (plethore-infra, envs/paris-society/datadog). The
-# job never fails the pipeline: it reports. It is skipped when DD_API_KEY or
+# job never fails the pipeline: it reports. With `synthetics_services` it runs
+# once per Datadog service, adding the tag service:<service> to the search: a
+# monorepo that deploys several applications reports each one's checks apart.
+# It is skipped when DD_API_KEY or
 # DD_CI_SYNTHETICS_APP_KEY (application key limited to synthetics_read and
 # synthetics_write) is not available to the repository.
 name: Deploy to Clever Cloud
@@ -47,6 +50,11 @@ on:
         required: false
         default: true
         type: boolean
+      synthetics_services:
+        description: "Space-separated Datadog services (monorepo): the checks run once per service, filtered by the tag service:<service>. Empty: one run, every check of the environment"
+        required: false
+        default: ""
+        type: string
     secrets:
       CLEVER_TOKEN:
         required: true
@@ -131,4 +139,18 @@ jobs:
           DATADOG_APP_KEY: ${{ secrets.DD_CI_SYNTHETICS_APP_KEY }}
           DATADOG_SITE: datadoghq.eu
           SEARCH: "tag:suite:cutover env:${{ inputs.clever_environment }}"
-        run: npx --yes @datadog/datadog-ci@5.26.1 synthetics run-tests --search "$SEARCH"
+          SERVICES: ${{ inputs.synthetics_services }}
+        run: |
+          set -uo pipefail
+          run() { npx --yes @datadog/datadog-ci@5.26.1 synthetics run-tests --search "$1"; }
+          if [ -z "$SERVICES" ]; then
+            run "$SEARCH"
+            exit $?
+          fi
+          failed=0
+          for service in $SERVICES; do
+            echo "::group::$service"
+            run "$SEARCH tag:service:$service" || failed=1
+            echo "::endgroup::"
+          done
+          exit $failed
