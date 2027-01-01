@@ -17,7 +17,7 @@ It centralizes reusable GitHub Actions workflows and composite actions consumed 
    5. [Deploy (Forge)](#deploy-forge)
    6. [Frontend Lib CI](#frontend-lib-ci)
    7. [CODEOWNERS Validation](#codeowners-validation)
-   8. [Synthetics](#synthetics)
+   8. [Synthetics](#synthetics), [Synthetics gate](#synthetics-gate)
    9. [Spec Coverage](#spec-coverage)
 4. [Composite Actions](#composite-actions)
    1. [Setup PHP And Dependencies](#setup-php-and-dependencies)
@@ -89,6 +89,7 @@ requires editing the ruleset, which leaves an audit trail.
     ├── model-coverage.yml          # Model factory coverage reporting
     ├── phpunit.yml                 # PHPUnit tests & coverage
     ├── synthetics.yml              # A repository's Datadog Synthetics tests
+    ├── synthetics-gate.yml         # Release gate reading the latest Synthetics results
     ├── spec-coverage.yml           # Spec identifiers cited by the caller's tests
     ├── datadog-coverage.yml        # Datadog Code Coverage upload
     ├── release.yml                 # This repository's own releases (not reusable)
@@ -670,6 +671,64 @@ jobs:
     secrets: inherit
     with:
       services: plethore-webapp-frontend
+```
+
+### Synthetics gate
+
+> `.github/workflows/synthetics-gate.yml`
+
+Release gate for the promotion pull request (`dev` -> `main`). Staging already
+runs `dev` and its Synthetics tests already run (daily Datadog schedule, plus
+the `suite:cutover` checks `clever.yml` runs after each deployment), so the job
+**reads the latest results and triggers nothing**. It does not need staging to
+be up and normally ends in under a minute.
+
+| Input                  | Type     | Default       | Description                                                      |
+| ---------------------- | -------- | ------------- | ---------------------------------------------------------------- |
+| `services`             | `string` | —             | Space-separated Datadog service names (`service:` tag of tests)  |
+| `environment`          | `string` | `staging`     | `env:` tag of the tests                                          |
+| `deploy-workflows`     | `string` | `""`          | Workflows whose push run deploys the commit (e.g. `Pipeline`)    |
+| `deploy-status-prefix` | `string` | `""`          | Prefix of the deployment commit statuses (e.g. `Vercel`)         |
+| `deploy-branch`        | `string` | PR head       | Branch whose push deploys                                        |
+| `sha`                  | `string` | PR head       | Commit whose deployments are checked                             |
+| `max-age-hours`        | `number` | `100`         | A location or device whose latest result is older than this blocks |
+| `wait-minutes`         | `number` | `20`          | How long to wait for the deployments of the commit               |
+
+It passes when:
+
+1. each of `deploy-workflows` has a push run of the commit on `deploy-branch`,
+   and at least one status starts with `deploy-status-prefix`. A missing or
+   running one is waited for, then fails the job; a failed one fails it at
+   once. Other workflows do not count, and a cancelled run only warns;
+2. every service has at least one live test tagged `service:<service>` and
+   `env:<environment>`;
+3. for every such test, every configured location and device has a result
+   within `max-age-hours` (100 h: a Friday run still counts after a weekend and
+   a Monday bank holiday) and the latest one is `passed`.
+
+Tests also tagged `phase:deferred` only warn: they cannot be run again on
+demand. Limit: a run that overrode a test (start URL, variables) cannot be told
+apart and counts like any other. The caller grants `actions: read` and
+`statuses: read`.
+
+```yaml
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  actions: read
+  statuses: read
+
+jobs:
+  synthetics:
+    if: github.head_ref == 'dev'
+    uses: Supplement-Bacon/.github/.github/workflows/synthetics-gate.yml@v4
+    secrets: inherit
+    with:
+      services: plethore-webapp-frontend
+      deploy-status-prefix: Vercel
 ```
 
 ### Spec Coverage
