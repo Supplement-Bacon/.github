@@ -1,0 +1,311 @@
+# Release gate of one repository: read the latest Datadog Synthetics results of
+# its services in an environment, typically on the promotion pull request
+# (dev -> main). Staging already runs the code of dev and its tests already run
+# (on their Datadog schedule, and after a Clever Cloud deployment for the
+# suite:cutover ones), so this job triggers nothing: it does not need staging to
+# be up and normally ends in under a minute. synthetics.yml, which runs the
+# tests, stays for the repositories that want a run.
+#
+# It passes when all of these hold:
+#   1. the expected deployments of the tested commit exist and none is running or
+#      failed: one push run on deploy-branch for each of deploy-workflows, and
+#      at least one commit status starting with deploy-status-prefix (Vercel).
+#      A missing or running one is waited for, up to wait-minutes, then the job
+#      fails. A failed or cancelled one fails it at once. Other workflows of the
+#      commit do not count. With neither input, nothing is checked (warning);
+#   2. every service of the input has at least one live test tagged
+#      service:<service> and env:<environment> (plethore-infra,
+#      envs/paris-society/datadog);
+#   3. for every such test, every configured location and device has a result
+#      started within the last max-age-hours, and the latest one is passed,
+#      whatever triggered it (schedule, CI, manual run).
+# Tests also tagged phase:deferred (a phase of a journey that only works on its
+# own schedule, so it cannot be run again on demand) only warn.
+#
+# max-age-hours is 100 by default: the staging tests run once per working day
+# (staging is stopped at night and at the weekend), so a Friday run still counts
+# after a weekend and a Monday bank holiday, until the Tuesday run (96 h plus
+# the scheduling window). "Newer than the last staging deployment" cannot be
+# required of every test: the journeys run once a day and a Vercel deployment
+# triggers no run.
+#
+# Limit: a result summary does not say whether the run overrode the test (start
+# URL, variables), so such a run counts like any other.
+#
+# Secrets: DD_API_KEY and DD_CI_SYNTHETICS_APP_KEY (application key with
+# synthetics_read). The job fails when the repository cannot read them.
+name: Synthetics gate
+
+on:
+  workflow_call:
+    inputs:
+      services:
+        description: "Space-separated Datadog service names whose test results are read (the service: tag of the tests)"
+        required: true
+        type: string
+      environment:
+        description: "Value of the env: tag of the tests"
+        required: false
+        default: staging
+        type: string
+      deploy-workflows:
+        description: "Comma or newline separated names of the workflows whose push run deploys the commit (e.g. \"Pipeline\")"
+        required: false
+        default: ""
+        type: string
+      deploy-status-prefix:
+        description: "Prefix of the commit statuses of the deployments (e.g. \"Vercel\")"
+        required: false
+        default: ""
+        type: string
+      deploy-branch:
+        description: "Branch whose push deploys. Empty: the pull request's head branch, else the current ref"
+        required: false
+        default: ""
+        type: string
+      sha:
+        description: "Commit whose deployments are checked. Empty: the pull request's head, else the current commit"
+        required: false
+        default: ""
+        type: string
+      max-age-hours:
+        description: "A location or device whose latest result is older than this fails the job"
+        required: false
+        default: 100
+        type: number
+      wait-minutes:
+        description: "How long to wait for the deployments of the commit"
+        required: false
+        default: 20
+        type: number
+      runner:
+        required: false
+        type: string
+        default: ""
+        description: "Runner label of the job. Empty: the caller's organization variable CI_RUNNER, else ubuntu-latest"
+    secrets:
+      DD_API_KEY:
+        required: false
+      DD_CI_SYNTHETICS_APP_KEY:
+        required: false
+
+permissions:
+  actions: read
+  statuses: read
+
+jobs:
+  synthetics:
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 40
+    # A new push to the pull request replaces the run of the previous commit.
+    concurrency:
+      group: synthetics-gate-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Check the Datadog keys
+        env:
+          HAS_KEYS: ${{ secrets.DD_API_KEY != '' && secrets.DD_CI_SYNTHETICS_APP_KEY != '' }}
+        run: |
+          if [ "$HAS_KEYS" != "true" ]; then
+            echo "::error::DD_API_KEY or DD_CI_SYNTHETICS_APP_KEY is not available to ${GITHUB_REPOSITORY}: add the repository to these organization secrets."
+            exit 1
+          fi
+
+      - name: Check the deployments of the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.sha || github.event.pull_request.head.sha || github.sha }}
+          BRANCH: ${{ inputs.deploy-branch || github.head_ref || github.ref_name }}
+          WORKFLOWS: ${{ inputs.deploy-workflows }}
+          STATUS_PREFIX: ${{ inputs.deploy-status-prefix }}
+          WAIT_MINUTES: ${{ inputs.wait-minutes }}
+        run: |
+          set -euo pipefail
+          if [ -z "${WORKFLOWS}${STATUS_PREFIX}" ]; then
+            echo "::warning::Neither deploy-workflows nor deploy-status-prefix is set: the gate does not check that ${SHA} is deployed, and may read the results of an older deployment."
+            exit 0
+          fi
+          deadline=$((SECONDS + WAIT_MINUTES * 60))
+          while :; do
+            # One line per expected deployment that is not successful:
+            # "<missing|pending|failed|cancelled> <name>".
+            state=""
+            if [ -n "$WORKFLOWS" ]; then
+              runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${SHA}&branch=${BRANCH}&event=push&per_page=100")
+              state=$(jq -r --arg names "$WORKFLOWS" --arg branch "$BRANCH" '
+                [.workflow_runs[] | select(.head_branch == $branch)] as $runs
+                | $names | split("[,\n]"; "") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))[]
+                | . as $name
+                | ($runs | map(select(.name == $name)) | max_by(.created_at)) as $run
+                | if $run == null then "missing \($name)"
+                  elif $run.status != "completed" then "pending \($name)"
+                  elif $run.conclusion == "cancelled" then "cancelled \($name)"
+                  elif ($run.conclusion | IN("success", "skipped", "neutral")) then empty
+                  else "failed \($name)"
+                  end' <<<"$runs")
+            fi
+            if [ -n "$STATUS_PREFIX" ]; then
+              statuses=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/status?per_page=100")
+              state+=$'\n'$(jq -r --arg prefix "$STATUS_PREFIX" '
+                [.statuses[] | select(.context | startswith($prefix))]
+                | if length == 0 then "missing \($prefix) status"
+                  else .[]
+                    | if .state == "success" then empty
+                      elif .state == "pending" then "pending \(.context)"
+                      else "failed \(.context)"
+                      end
+                  end' <<<"$statuses")
+            fi
+
+            failed=$(sed -n 's/^failed //p' <<<"$state" | paste -sd, -)
+            if [ -n "$failed" ]; then
+              echo "::error::The deployment of ${SHA} failed (${failed}): ${BRANCH} is not deployed at this commit. Fix or re-run it, then re-run this job."
+              exit 1
+            fi
+            cancelled=$(sed -n 's/^cancelled //p' <<<"$state" | paste -sd, -)
+            if [ -n "$cancelled" ]; then
+              echo "::error::The deployment of ${SHA} was cancelled (${cancelled}): re-run the deployment, then re-run this job."
+              exit 1
+            fi
+            waiting=$(sed -nE 's/^(missing|pending) (.*)/\1: \2/p' <<<"$state" | paste -sd, -)
+            if [ -z "$waiting" ]; then
+              echo "Deployments of ${SHA} on ${BRANCH} done."
+              break
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::After ${WAIT_MINUTES} min, the deployments of ${SHA} are not done (${waiting}): re-run this job once they are."
+              exit 1
+            fi
+            echo "Waiting (${waiting})"
+            sleep 20
+          done
+
+      - name: Read the latest Synthetics results
+        env:
+          DATADOG_API_KEY: ${{ secrets.DD_API_KEY }}
+          DATADOG_APP_KEY: ${{ secrets.DD_CI_SYNTHETICS_APP_KEY }}
+          DATADOG_SITE: datadoghq.eu
+          SERVICES: ${{ inputs.services }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          MAX_AGE_HOURS: ${{ inputs.max-age-hours }}
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          mkdir "$work/results"
+          export work
+
+          dd_get() {
+            curl -fsS --retry 5 --retry-delay 5 -G "https://api.${DATADOG_SITE}$1" "${@:2}" \
+              -H "DD-API-KEY: ${DATADOG_API_KEY}" -H "DD-APPLICATION-KEY: ${DATADOG_APP_KEY}"
+          }
+          export -f dd_get
+
+          # Every test of the account, with its tags, locations and devices.
+          # Not tests/search: its raw response has no locations. The pages go up
+          # to total, which counts before pagination: one can be short.
+          page=0
+          while :; do
+            dd_get /api/v1/synthetics/tests \
+              --data-urlencode "page_size=100" --data-urlencode "page_number=${page}" > "$work/page-${page}.json"
+            page=$((page + 1))
+            [ $((page * 100)) -lt "$(jq '.total // 0' "$work/page-$((page - 1)).json")" ] || break
+          done
+
+          # The live tests of each service, one JSON object per line.
+          : > "$work/tests"
+          empty=""
+          for service in $SERVICES; do
+            rows=$(jq -c --arg service "$service" --arg e "env:${ENVIRONMENT}" '
+              .tests[]
+              | select(.status == "live" and (.tags | index("service:" + $service)) and (.tags | index($e)))
+              | {id: .public_id, service: $service,
+                 deferred: (.tags | index("phase:deferred") != null),
+                 locations: (.locations // []),
+                 devices: (.options.device_ids // [] | if length == 0 then [null] else . end)}' "$work"/page-*.json)
+            found=0
+            if [ -n "$rows" ]; then
+              echo "$rows" >> "$work/tests"
+              found=$(wc -l <<<"$rows" | tr -d ' ')
+            fi
+            echo "${service}: ${found} live test(s)."
+            [ "$found" -gt 0 ] || empty="${empty} ${service}"
+          done
+
+          # Without its locations a test would be checked on none and pass.
+          nowhere=$(jq -r 'select(.locations | length == 0) | .id' "$work/tests" | paste -sd, -)
+          if [ -n "$nowhere" ]; then
+            echo "::error::Datadog gives no location for: ${nowhere}. Nothing verifies them."
+            exit 1
+          fi
+
+          if [ -n "$empty" ]; then
+            echo "::error::No live Synthetics test in env:${ENVIRONMENT} for:${empty}. Nothing verifies them: add a test, or remove the service from the input."
+            echo "No live Synthetics test in env:${ENVIRONMENT} for:${empty}." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          now=$(date +%s)
+          export FROM_MS=$(((now - MAX_AGE_HOURS * 3600) * 1000))
+          export TO_MS=$((now * 1000))
+          # The inner script expands its variables itself.
+          # shellcheck disable=SC2016
+          jq -r .id "$work/tests" | xargs -P 6 -I{} bash -c '
+            dd_get "/api/v2/synthetics/tests/$1/results" \
+              --data-urlencode "from_ts=${FROM_MS}" --data-urlencode "to_ts=${TO_MS}" \
+              > "$work/results/$1"' _ {}
+
+          # One line per configured location and device:
+          # "<public id> <service> <required|deferred> <status> <location> <device> <date>".
+          : > "$work/checks"
+          while read -r test; do
+            id=$(jq -r .id <<<"$test")
+            jq -r --argjson test "$test" '
+              [(.data // [])[].attributes] as $results
+              | $test.locations[] as $location
+              | $test.devices[] as $device
+              | ($results
+                 | map(select(.location.id == $location and ($device == null or .device.id == $device)))
+                 | max_by(.started_at)) as $last
+              | [$test.id, $test.service, (if $test.deferred then "deferred" else "required" end),
+                 ($last.status // "no-result"), $location, ($device // "-"),
+                 (if $last then ($last.started_at / 1000 | floor | todate) else "-" end)]
+              | join(" ")' "$work/results/$id" >> "$work/checks"
+          done < "$work/tests"
+
+          echo "::group::Latest result of every test, location and device"
+          cat "$work/checks"
+          echo "::endgroup::"
+
+          awk '$3 == "deferred" && $4 != "passed"' "$work/checks" | while read -r id service _ status location device date; do
+            echo "::warning::Deferred test, not blocking: ${service} ${status} ${location} ${device} ${date}, https://app.${DATADOG_SITE}/synthetics/details/${id}"
+          done
+          awk '$3 == "required" && $4 != "passed"' "$work/checks" > "$work/bad"
+
+          total=$(awk '$3 == "required" { print $1 }' "$work/checks" | sort -u | wc -l | tr -d ' ')
+          bad=$(awk '{ print $1 }' "$work/bad" | sort -u | wc -l | tr -d ' ')
+          if [ "$bad" -eq 0 ]; then
+            echo "The ${total} required tests passed on their latest run of every location and device, all within the last ${MAX_AGE_HOURS} h." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          {
+            echo "## ${bad} of ${total} Synthetics tests block the promotion"
+            echo
+            echo "| Service | Test | Location | Device | Latest result within ${MAX_AGE_HOURS} h |"
+            echo "|---|---|---|---|---|"
+            while read -r id service _ status location device date; do
+              [ "$status" = "no-result" ] && status="none" date=""
+              echo "| ${service} | [${id}](https://app.${DATADOG_SITE}/synthetics/details/${id}) | ${location} | ${device} | ${status} ${date} |"
+            done < "$work/bad"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          while read -r id service _ status location device date; do
+            echo "${service} ${status} ${location} ${device} ${date}: https://app.${DATADOG_SITE}/synthetics/details/${id}"
+          done < "$work/bad"
+          echo "::error::${bad} of ${total} ${ENVIRONMENT} tests have no passing result within ${MAX_AGE_HOURS} h. This job reads results, it runs nothing."
+          if [ "$ENVIRONMENT" = "staging" ]; then
+            echo "::error::1. Wake staging: gh workflow run staging-schedule.yml --repo Supplement-Bacon/plethore-infra --ref main -f action=wake -f duration=60"
+            echo "::error::2. Run the listed tests again (Datadog, \"Run test now\"), after fixing what fails."
+            echo "::error::3. Re-run this job: gh run rerun ${GITHUB_RUN_ID} --repo ${GITHUB_REPOSITORY} --failed"
+          fi
+          exit 1
