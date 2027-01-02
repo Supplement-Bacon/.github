@@ -1,5 +1,18 @@
 # Changelog
 
+## [4.12.0](https://github.com/Supplement-Bacon/.github/compare/v4.11.0...v4.12.0) (2027-01-02)
+
+
+### Features
+
+* **synthetics-gate:** gate promotions on the latest test results ([bd68730](https://github.com/Supplement-Bacon/.github/commit/bd68730c3af727ba8ec2ad61f18b3172e7ac37be))
+* **synthetics-gate:** la porte de release lit les résultats au lieu de rejouer les tests ([886dc0d](https://github.com/Supplement-Bacon/.github/commit/886dc0d7b0fd7a331d784a732f6690666bc23b8f))
+
+
+### Bug fixes
+
+* **synthetics-gate:** fail on a cancelled deployment and warn when none is checked ([cabf279](https://github.com/Supplement-Bacon/.github/commit/cabf279fa4b3f8e6f31f5fe5ec58e17d4e81e533))
+
 ## [4.11.0](https://github.com/Supplement-Bacon/.github/compare/v4.10.0...v4.11.0) (2026-12-26)
 
 
