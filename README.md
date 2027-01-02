@@ -698,8 +698,9 @@ It passes when:
 
 1. each of `deploy-workflows` has a push run of the commit on `deploy-branch`,
    and at least one status starts with `deploy-status-prefix`. A missing or
-   running one is waited for, then fails the job; a failed one fails it at
-   once. Other workflows do not count, and a cancelled run only warns;
+   running one is waited for, then fails the job; a failed or cancelled one
+   fails it at once (re-run the deployment). Other workflows do not count. With
+   neither input, no deployment is checked and the job warns;
 2. every service has at least one live test tagged `service:<service>` and
    `env:<environment>`;
 3. for every such test, every configured location and device has a result

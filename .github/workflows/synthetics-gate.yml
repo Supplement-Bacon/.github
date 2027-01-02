@@ -11,8 +11,8 @@
 #      failed: one push run on deploy-branch for each of deploy-workflows, and
 #      at least one commit status starting with deploy-status-prefix (Vercel).
 #      A missing or running one is waited for, up to wait-minutes, then the job
-#      fails. Other workflows of the commit do not count. A cancelled run only
-#      warns: it is replaced by a newer push, or someone stopped it on purpose;
+#      fails. A failed or cancelled one fails it at once. Other workflows of the
+#      commit do not count. With neither input, nothing is checked (warning);
 #   2. every service of the input has at least one live test tagged
 #      service:<service> and env:<environment> (plethore-infra,
 #      envs/paris-society/datadog);
@@ -112,7 +112,6 @@ jobs:
           fi
 
       - name: Check the deployments of the commit
-        if: inputs.deploy-workflows != '' || inputs.deploy-status-prefix != ''
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ inputs.sha || github.event.pull_request.head.sha || github.sha }}
@@ -122,6 +121,10 @@ jobs:
           WAIT_MINUTES: ${{ inputs.wait-minutes }}
         run: |
           set -euo pipefail
+          if [ -z "${WORKFLOWS}${STATUS_PREFIX}" ]; then
+            echo "::warning::Neither deploy-workflows nor deploy-status-prefix is set: the gate does not check that ${SHA} is deployed, and may read the results of an older deployment."
+            exit 0
+          fi
           deadline=$((SECONDS + WAIT_MINUTES * 60))
           while :; do
             # One line per expected deployment that is not successful:
@@ -159,12 +162,13 @@ jobs:
               echo "::error::The deployment of ${SHA} failed (${failed}): ${BRANCH} is not deployed at this commit. Fix or re-run it, then re-run this job."
               exit 1
             fi
+            cancelled=$(sed -n 's/^cancelled //p' <<<"$state" | paste -sd, -)
+            if [ -n "$cancelled" ]; then
+              echo "::error::The deployment of ${SHA} was cancelled (${cancelled}): re-run the deployment, then re-run this job."
+              exit 1
+            fi
             waiting=$(sed -nE 's/^(missing|pending) (.*)/\1: \2/p' <<<"$state" | paste -sd, -)
             if [ -z "$waiting" ]; then
-              cancelled=$(sed -n 's/^cancelled //p' <<<"$state" | paste -sd, -)
-              if [ -n "$cancelled" ]; then
-                echo "::warning::Cancelled deployment run of ${SHA} ignored (${cancelled}): check that ${BRANCH} runs this commit."
-              fi
               echo "Deployments of ${SHA} on ${BRANCH} done."
               break
             fi
